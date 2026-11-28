@@ -5,11 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import os
 import shlex
-from collections.abc import Mapping
-import os
-import shlex
 import subprocess
-import sys
 import sys
 
 from take_me_cloud.history import build_bash_history_script, load_bash_history_commands

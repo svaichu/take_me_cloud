@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from take_me_cloud.base import (
     StudioSummary,
@@ -347,7 +347,7 @@ class TestCreateReplaceStudio(TestCase):
             cloud_provider="AWS",
         )
         start_with_progress_mock.assert_called_once_with(studio_instance, machine="T4")
-        seed_bash_history_mock.assert_called_once_with(studio_instance)
+        seed_bash_history_mock.assert_called_once_with(studio_instance, ANY)
 
     @patch("take_me_cloud.base._seed_bash_history")
     @patch("take_me_cloud.base._start_with_progress")
@@ -418,7 +418,7 @@ class TestCreateReplaceStudio(TestCase):
             ),
         )
         start_with_progress_mock.assert_called_once_with(studio_instance_create, machine="T4")
-        seed_bash_history_mock.assert_called_once_with(studio_instance_create)
+        seed_bash_history_mock.assert_called_once_with(studio_instance_create, ANY)
 
 
 class TestGoStudio(TestCase):

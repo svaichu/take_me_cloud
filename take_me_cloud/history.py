@@ -6,13 +6,12 @@ Keep this module free of lightning_sdk imports: --help and --colab must not load
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Iterable
 
 import yaml
 
 
 CONFIG_FILENAME = "take_me_cloud_config.yaml"
-DEFAULT_BASH_HISTORY_PATH = Path(__file__).resolve().parent / "bash_history"
 
 
 def config_path() -> Path:
@@ -20,31 +19,26 @@ def config_path() -> Path:
 
 
 def load_bash_history_commands() -> list[str]:
-	"""Read the commands to add to a VM's ~/.bash_history.
+	"""Read the 'bash_history' list from the user's config file.
 
-	Uses the 'bash_history_file' config key when set, otherwise the packaged file.
-	Blank lines and lines starting with '#' are skipped.
+	Returns an empty list when there is no config file or no such key.
 	"""
 
-	config: dict[str, Any] = {}
-	if config_path().exists():
-		with config_path().open("r", encoding="utf-8") as handle:
-			config = yaml.safe_load(handle) or {}
+	path = config_path()
+	if not path.exists():
+		return []
+	try:
+		config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+	except yaml.YAMLError as exc:
+		raise ValueError(f"Config file {path} is not valid YAML: {exc}") from exc
 
-	history_path = DEFAULT_BASH_HISTORY_PATH
-	history_path_str = config.get("bash_history_file")
-	if history_path_str:
-		history_path = Path(history_path_str).expanduser()
-		if not history_path.is_absolute():
-			history_path = Path.home() / ".config" / history_path
-	if not history_path.exists():
-		raise FileNotFoundError(
-			f"bash history file not found at {history_path}. "
-			"Update 'bash_history_file' in the config file."
+	commands = config.get("bash_history") or []
+	if not isinstance(commands, list) or not all(isinstance(command, str) for command in commands):
+		raise ValueError(
+			f"'bash_history' in {path} must be a list of commands. "
+			"Quote any command that contains ': '."
 		)
-
-	lines = history_path.read_text(encoding="utf-8").splitlines()
-	return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+	return [command for command in commands if command.strip()]
 
 
 def build_bash_history_script(commands: Iterable[str]) -> str:

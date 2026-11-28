@@ -64,7 +64,11 @@ def setup_colab(host: str = DEFAULT_COLAB_HOST) -> None:
 		if name not in env:
 			print(f"take-me-cloud: {name} is not set locally, skipping it.", file=sys.stderr)
 
-	script = build_colab_setup_script(load_bash_history_commands(), env)
+	history_commands = load_bash_history_commands()
+	if not history_commands:
+		print("take-me-cloud: no 'bash_history' commands in the config file.", file=sys.stderr)
+
+	script = build_colab_setup_script(history_commands, env)
 	result = subprocess.run(["ssh", "--", host, "bash", "-s"], input=script, text=True)
 	if result.returncode != 0:
 		raise RuntimeError(

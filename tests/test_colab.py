@@ -18,19 +18,29 @@ def run_in_home(script: str, home: str) -> None:
 
 
 class TestBashHistory(TestCase):
-    def test_load_uses_configured_file_and_skips_comments(self) -> None:
+    def load_from(self, config_text: str) -> list[str]:
         with TemporaryDirectory() as tmp:
-            history = Path(tmp) / "history"
-            history.write_text("# comment\n\nnvidia-smi\n", encoding="utf-8")
             config = Path(tmp) / "config.yaml"
-            config.write_text(f"bash_history_file: {history}\n", encoding="utf-8")
-
+            config.write_text(config_text, encoding="utf-8")
             with patch("take_me_cloud.history.config_path", return_value=config):
-                self.assertEqual(load_bash_history_commands(), ["nvidia-smi"])
+                return load_bash_history_commands()
 
-    def test_load_defaults_to_packaged_file_without_config(self) -> None:
+    def test_load_reads_commands_from_config(self) -> None:
+        commands = self.load_from(
+            "bash_history:\n  - nvidia-smi\n  - source $HOME/.bashrc\nLightning AI: {}\n"
+        )
+
+        self.assertEqual(commands, ["nvidia-smi", "source $HOME/.bashrc"])
+
+    def test_load_returns_nothing_without_config_or_key(self) -> None:
         with patch("take_me_cloud.history.config_path", return_value=Path("/nonexistent")):
-            self.assertIn("uv pip list", load_bash_history_commands())
+            self.assertEqual(load_bash_history_commands(), [])
+        self.assertEqual(self.load_from("Lightning AI: {}\n"), [])
+
+    def test_load_rejects_invalid_config(self) -> None:
+        for config_text in ["bash_history: ls\n", "bash_history:\n  - echo a: b\n", "a: [\n"]:
+            with self.subTest(config_text), self.assertRaises(ValueError):
+                self.load_from(config_text)
 
     def test_script_appends_each_command_once_and_literally(self) -> None:
         commands = ["source $HOME/venv/bin/activate", "-n 'quoted' `x`", "uv pip list"]

@@ -17,7 +17,7 @@ Functionalities:
 
 7. Show version of the cli when run with --version or -v flag.
 
-8. In a newly created studio, add the commands from the shared bash history file (take_me_cloud/bash_history, or the top-level bash_history_file config key) to the VM's bash history file (HISTFILE, normally ~/.bash_history) so they're available in ctrl+r history search. The same file is used for every kind of VM.
+8. In a newly created studio, add the commands listed under the top-level bash_history key of the config file to the VM's bash history file (HISTFILE, normally ~/.bash_history) so they're available in ctrl+r history search. The same list is used for every kind of VM. Without the key, add nothing. The package ships no commands of its own.
 
 9. Create a new studio and clone. When the cli is run with --go-studio flag with the name as argument, create a new studio with the same name if it does not exist. If it already exists, replace it. Ignore the "/" in the studio name if the user provides it. After creating the studio, clone repo svaichu/<name> into the studio's $HOME directory. Refer previous features for other details. Then create .vscode directory inside the cloned repo and add  settings.json file to it. Contents of settings.json, should be in a file whose path is provided in the config file, vscode_settings_json. So basically, copy the json from vscode_settings_json to the settings.json file in .vscode directory.
 

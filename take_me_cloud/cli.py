@@ -8,13 +8,7 @@ import sys
 from pathlib import Path
 import tomllib
 
-from take_me_cloud.base import (
-    create_or_replace_studio,
-    format_studios,
-    go_studio,
-    list_existing_studios,
-    lock_lightning_ssh_config,
-)
+from take_me_cloud.colab import DEFAULT_COLAB_HOST, setup_colab
 
 
 def get_version() -> str:
@@ -57,6 +51,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Create or replace a studio, clone the matching repository, and install editor tooling",
     )
     group.add_argument(
+        "--colab",
+        type=str,
+        nargs="?",
+        const=DEFAULT_COLAB_HOST,
+        metavar="HOST",
+        help="Set up a running Colab VM over SSH: install codex and pixi, add bash history, copy GH_TOKEN and HF_TOKEN (default host: colab)",
+    )
+    group.add_argument(
         "--version",
         "-v",
         action="store_true",
@@ -80,7 +82,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list:
         try:
-            print(format_studios(list_existing_studios()))
+            from take_me_cloud import base
+
+            print(base.format_studios(base.list_existing_studios()))
             return 0
         except (ValueError, RuntimeError) as exc:
             print(f"take-me-cloud: {exc}", file=sys.stderr)
@@ -88,8 +92,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.lock_ssh:
         try:
-            studios = list_existing_studios()
-            kept_non_lightning, synced_lightning = lock_lightning_ssh_config(studios)
+            from take_me_cloud import base
+
+            studios = base.list_existing_studios()
+            kept_non_lightning, synced_lightning = base.lock_lightning_ssh_config(studios)
             print(
                 "SSH config synchronized "
                 f"(lightning_hosts={synced_lightning}, non_lightning_hosts_preserved={kept_non_lightning})."
@@ -101,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.create_replace:
         try:
-            create_or_replace_studio(args.create_replace)
+            from take_me_cloud import base
+
+            base.create_or_replace_studio(args.create_replace)
             return 0
         except (ValueError, RuntimeError, FileNotFoundError) as exc:
             print(f"take-me-cloud: {exc}", file=sys.stderr)
@@ -109,9 +117,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.go_studio:
         try:
-            go_studio(args.go_studio)
+            from take_me_cloud import base
+
+            base.go_studio(args.go_studio)
             return 0
         except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
+            print(f"take-me-cloud: {exc}", file=sys.stderr)
+            return 1
+
+    if args.colab:
+        try:
+            setup_colab(args.colab)
+            return 0
+        except (ValueError, RuntimeError, OSError) as exc:
             print(f"take-me-cloud: {exc}", file=sys.stderr)
             return 1
 

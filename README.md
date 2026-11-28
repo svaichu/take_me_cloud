@@ -75,6 +75,29 @@ take-me-cloud --go-studio my-repo
 
 This creates or replaces a studio, clones `svaichu/my-repo` into the studio home directory, writes `.vscode/settings.json`, and installs the requested VS Code extensions on the remote environment.
 
+### Set up a Colab VM
+
+Start the Colab VM yourself and make sure `ssh colab` works, then run:
+
+```bash
+take-me-cloud --colab
+take-me-cloud --colab other-host
+```
+
+This adds your bash history commands to the VM and installs [Codex](https://chatgpt.com/codex) and [pixi](https://pixi.sh). If `GH_TOKEN` or `HF_TOKEN` are set in your shell, they are exported from the VM's `~/.bashrc` (stored there in plain text). It does not need Lightning credentials or the config file.
+
+### Bash history commands
+
+New Lightning studios and Colab VMs get the commands in `take_me_cloud/bash_history` added to their bash history file (`HISTFILE`, normally `~/.bash_history`), so they show up in Ctrl+R search. Add one command per line; commands already in the history are not repeated.
+
+To keep the list somewhere else, set a top-level key in the config file (relative paths start at `~/.config`):
+
+```yaml
+bash_history_file: ~/my_bash_history
+```
+
+An installed copy (`pip` or `uv tool install` without `-e`) only sees edits to the packaged file after reinstalling, so use this key or an editable install.
+
 ### Version
 
 ```bash
@@ -94,4 +117,7 @@ uv run python -m unittest discover -s tests -v
 
 - `take_me_cloud/base.py`: Lightning helpers and SSH/config logic
 - `take_me_cloud/cli.py`: Argument parsing and command dispatch
+- `take_me_cloud/colab.py`: Colab VM setup over SSH
+- `take_me_cloud/history.py`: Config location and bash history helpers
+- `take_me_cloud/bash_history`: Commands added to new VMs
 - `tests/`: Unit tests for the core flows

@@ -20,18 +20,16 @@ from lightning_sdk.lightning_cloud.login import Auth
 from lightning_sdk.studio import Studio
 from tqdm import tqdm
 
+from take_me_cloud.history import (
+	build_bash_history_script,
+	config_path as _config_path,
+	load_bash_history_commands,
+)
 
-CONFIG_FILENAME = "take_me_cloud_config.yaml"
+
 LIGHTNING_HOSTNAME = "ssh.lightning.ai"
 DEFAULT_MACHINE = "CPU"
 DEFAULT_CLOUD_PROVIDER = "AWS"
-BASH_HISTORY_COMMANDS = [
-	"uv venv /home/zeus/venv",
-	"source /home/zeus/venv/bin/activate",
-	"uv sync --active",
-	"uv pip install -e .",
-	"uv pip list",
-]
 REMOTE_VSCODE_EXTENSIONS = [
 	"ms-python.python",
 	"lfs.vscode-emacs-friendly",
@@ -52,10 +50,6 @@ class StudioSummary:
 	description: str | None = None
 	studio_id: str | None = None
 	owner_type: str = "user"
-
-
-def _config_path() -> Path:
-	return Path.home() / ".config" / CONFIG_FILENAME
 
 
 def _split_teamspace_label(teamspace_label: str) -> tuple[str, str]:
@@ -505,10 +499,8 @@ def _delete_existing_studio(studio_name: str, studio: StudioSummary) -> None:
 	existing.delete()
 
 
-def _seed_bash_history(studio: Studio) -> None:
-	script = "cat >> \"$HOME/.bash_history\" <<'EOF'\n"
-	script += "\n".join(BASH_HISTORY_COMMANDS)
-	script += "\nEOF"
+def _seed_bash_history(studio: Studio, commands: Iterable[str]) -> None:
+	script = build_bash_history_script(commands)
 	studio.run(f"bash -lc {shlex.quote(script)}")
 
 
@@ -567,6 +559,8 @@ def create_or_replace_studio(studio_name: str) -> Studio:
 	"""Create or replace a studio with the given name."""
 
 	config = load_config()
+	# Read before touching any studio so a bad path fails without deleting anything.
+	history_commands = load_bash_history_commands()
 	teamspace_names = get_teamspace_names_from_config(config)
 	selected_teamspace_full = select_teamspace_interactive(teamspace_names)
 	teamspace_entry = _get_teamspace_entry(config, selected_teamspace_full)
@@ -598,7 +592,7 @@ def create_or_replace_studio(studio_name: str) -> Studio:
 
 	studio = Studio(**studio_kwargs)
 	_start_with_progress(studio, machine=machine_type)
-	_seed_bash_history(studio)
+	_seed_bash_history(studio, history_commands)
 	return studio
 
 

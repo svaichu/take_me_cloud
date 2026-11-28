@@ -3,7 +3,7 @@ Create a cli with the name "take-me-cloud"
 REMEBER AGENT.md is the entry point for the agent.
 
 Functionalities:
-1. Connect to lightning AI using lightning_sdk. Auth using the env vars $LIGHTNING_API_KEY and $LIGHTNING_USER_ID. Read those envs from shell. 
+1. Connect to lightning AI using lightning_sdk. Auth using the env vars $LIGHTNING_API_KEY and $LIGHTNING_USER_ID. Read those envs from shell. Only import lightning_sdk for commands that need it, never for --help, --version or --colab.
 
 2. List all existing studios. Check for all studios in all teamspaces and organizations the user has access to. When the cli is run with flag --list or -ls. Show status of each studio (running, stopped, etc). Print the studios seperated by teamspaces. Feel free to imitate the lightning_sdk cli for the formatting of the table and the information shown. Name, Owner, Machine type (-, CPU, T4, L4, etc), State. A studio is under a org:teamspace. org can organization or username. if a teamspace belongs to a org, it need not belong to another org.
 
@@ -17,16 +17,10 @@ Functionalities:
 
 7. Show version of the cli when run with --version or -v flag.
 
-8. In a newly created studio, add the following to ~/.bash_history so it's available in ctrl+r history search:
-
-```
-uv venv /home/zeus/venv
-source /home/zeus/venv/bin/activate
-uv sync --active
-uv pip install -e .
-uv pip list
-```
+8. In a newly created studio, add the commands from the shared bash history file (take_me_cloud/bash_history, or the top-level bash_history_file config key) to the VM's bash history file (HISTFILE, normally ~/.bash_history) so they're available in ctrl+r history search. The same file is used for every kind of VM.
 
 9. Create a new studio and clone. When the cli is run with --go-studio flag with the name as argument, create a new studio with the same name if it does not exist. If it already exists, replace it. Ignore the "/" in the studio name if the user provides it. After creating the studio, clone repo svaichu/<name> into the studio's $HOME directory. Refer previous features for other details. Then create .vscode directory inside the cloned repo and add  settings.json file to it. Contents of settings.json, should be in a file whose path is provided in the config file, vscode_settings_json. So basically, copy the json from vscode_settings_json to the settings.json file in .vscode directory.
 
 Also install code remote server for the version of vscode the user has. On the remote server, install the vscode extensions: ms-python.python, lfs.vscode-emacs-friendly, ms-toolsai.jupyter.
+
+10. Set up a Colab VM. When the cli is run with --colab [HOST] (default host: colab), connect with `ssh HOST` to a VM the user has already started, export the local GH_TOKEN and HF_TOKEN from the VM's ~/.bashrc, add the bash history commands (see 8), and install codex (https://chatgpt.com/codex/install.sh) and pixi (https://pixi.sh/install.sh).

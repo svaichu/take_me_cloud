@@ -1,0 +1,10 @@
+# Commands added to ~/.bash_history on new VMs (Lightning AI and Colab).
+# One command per line. Blank lines and lines starting with # are skipped.
+# Use $HOME instead of a fixed home directory: it differs between VMs.
+uv venv $HOME/venv
+source $HOME/venv/bin/activate
+uv sync --active
+uv pip install -e .
+uv pip list
+source $HOME/.bashrc
+source $HOME/.zshrc

@@ -6,8 +6,8 @@ from take_me_cloud.cli import main
 
 
 class TestCLI(TestCase):
-    @patch("take_me_cloud.cli.format_studios")
-    @patch("take_me_cloud.cli.list_existing_studios")
+    @patch("take_me_cloud.base.format_studios")
+    @patch("take_me_cloud.base.list_existing_studios")
     def test_list_flag_success(self, list_existing_studios, format_studios) -> None:
         list_existing_studios.return_value = [
             StudioSummary(
@@ -29,8 +29,8 @@ class TestCLI(TestCase):
         list_existing_studios.assert_called_once_with()
         format_studios.assert_called_once()
 
-    @patch("take_me_cloud.cli.lock_lightning_ssh_config")
-    @patch("take_me_cloud.cli.list_existing_studios")
+    @patch("take_me_cloud.base.lock_lightning_ssh_config")
+    @patch("take_me_cloud.base.list_existing_studios")
     def test_lock_ssh_flag_success(self, list_existing_studios, lock_lightning_ssh_config) -> None:
         list_existing_studios.return_value = [
             StudioSummary(
@@ -52,14 +52,14 @@ class TestCLI(TestCase):
         list_existing_studios.assert_called_once_with()
         lock_lightning_ssh_config.assert_called_once_with(list_existing_studios.return_value)
 
-    @patch("take_me_cloud.cli.create_or_replace_studio")
+    @patch("take_me_cloud.base.create_or_replace_studio")
     def test_create_replace_flag_success(self, create_or_replace_studio: Mock) -> None:
         exit_code = main(["--create-replace", "test-studio"])
 
         self.assertEqual(exit_code, 0)
         create_or_replace_studio.assert_called_once_with("test-studio")
 
-    @patch("take_me_cloud.cli.go_studio")
+    @patch("take_me_cloud.base.go_studio")
     def test_go_studio_flag_success(self, go_studio: Mock) -> None:
         exit_code = main(["--go-studio", "repo/name"])
 

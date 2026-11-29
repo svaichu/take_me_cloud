@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from take_me_cloud.history import build_bash_history_script, load_bash_history_commands
 from take_me_cloud.cli import main
-from take_me_cloud.colab import build_env_script, setup_colab
+from take_me_cloud.colab import build_env_script, load_colab_config, setup_colab
 
 
 def run_in_home(script: str, home: str) -> None:
@@ -70,6 +70,27 @@ class TestBashHistory(TestCase):
             self.assertEqual(history.read_text(encoding="utf-8"), "uv pip list\n")
 
 
+COLAB_CONFIG = """
+Colab:
+  host: colab
+  env: [GH_TOKEN, HF_TOKEN]
+  commands:
+    - echo first
+    - echo second | sh
+"""
+
+
+def use_config(test: TestCase, text: str) -> None:
+    tmp = TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    config = Path(tmp.name) / "config.yaml"
+    config.write_text(text, encoding="utf-8")
+    for module in ("history", "colab"):
+        patcher = patch(f"take_me_cloud.{module}.config_path", return_value=config)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
 class TestColabEnv(TestCase):
     def test_env_script_writes_each_variable_once_and_literally(self) -> None:
         token = "a'b $HOME `x`"
@@ -92,6 +113,7 @@ class TestColabEnv(TestCase):
     @patch.dict("os.environ", {"GH_TOKEN": "gh-secret"}, clear=True)
     @patch("take_me_cloud.colab.subprocess.run")
     def test_tokens_are_sent_on_stdin_only(self, run: Mock) -> None:
+        use_config(self, COLAB_CONFIG)
         run.return_value = SimpleNamespace(returncode=0)
 
         setup_colab()
@@ -103,27 +125,52 @@ class TestColabEnv(TestCase):
 
 class TestColabSetup(TestCase):
     @patch("take_me_cloud.colab.subprocess.run")
-    def test_setup_colab_sends_installers_over_ssh(self, run: Mock) -> None:
+    def test_setup_colab_sends_configured_commands_over_ssh(self, run: Mock) -> None:
+        use_config(self, COLAB_CONFIG)
         run.return_value = SimpleNamespace(returncode=0)
 
         setup_colab()
 
         self.assertEqual(run.call_args.args[0], ["ssh", "--", "colab", "bash", "-s"])
         script = run.call_args.kwargs["input"]
-        self.assertIn("chatgpt.com/codex/install.sh", script)
-        self.assertIn("pixi.sh/install.sh", script)
+        self.assertIn("echo first\necho second | sh\n", script)
 
     @patch("take_me_cloud.colab.subprocess.run")
     def test_setup_colab_reports_failure(self, run: Mock) -> None:
+        use_config(self, "")
         run.return_value = SimpleNamespace(returncode=255)
 
         with self.assertRaises(RuntimeError):
             setup_colab("colab-raven")
 
-    @patch("take_me_cloud.cli.setup_colab")
-    def test_colab_flag_defaults_host(self, setup: Mock) -> None:
+    @patch("take_me_cloud.colab.subprocess.run")
+    def test_colab_flag_uses_configured_host(self, run: Mock) -> None:
+        use_config(self, "Colab:\n  host: my-vm\n")
+        run.return_value = SimpleNamespace(returncode=0)
+
         self.assertEqual(main(["--colab"]), 0)
-        setup.assert_called_once_with("colab")
+
+        self.assertEqual(run.call_args.args[0], ["ssh", "--", "my-vm", "bash", "-s"])
+
+    @patch("take_me_cloud.colab.subprocess.run")
+    def test_nothing_is_built_in_without_config(self, run: Mock) -> None:
+        use_config(self, "")
+
+        self.assertEqual(main(["--colab"]), 1)
+
+        run.assert_not_called()
+
+    def test_load_rejects_invalid_colab_section(self) -> None:
+        for config_text in [
+            "Colab: yes\n",
+            "Colab:\n  host: 1\n",
+            "Colab:\n  env: [GH_TOKEN=abc]\n",
+            "Colab:\n  commands: ls\n",
+        ]:
+            with self.subTest(config_text):
+                use_config(self, config_text)
+                with self.assertRaises(ValueError):
+                    load_colab_config()
 
 
 class TestLazyLightningImport(TestCase):

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 import tomllib
 
-from take_me_cloud.colab import DEFAULT_COLAB_HOST, setup_colab
+from take_me_cloud.colab import setup_colab
 
 
 def get_version() -> str:
@@ -54,9 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--colab",
         type=str,
         nargs="?",
-        const=DEFAULT_COLAB_HOST,
+        const="",
         metavar="HOST",
-        help="Set up a running Colab VM over SSH: install codex and pixi, add bash history, copy GH_TOKEN and HF_TOKEN (default host: colab)",
+        help="Set up a running Colab VM over SSH: run the commands, copy the env vars and add the bash history listed in the config file (default host: Colab.host)",
     )
     group.add_argument(
         "--version",
@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"take-me-cloud: {exc}", file=sys.stderr)
             return 1
 
-    if args.colab:
+    if args.colab is not None:
         try:
             setup_colab(args.colab)
             return 0

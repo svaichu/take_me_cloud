@@ -77,6 +77,19 @@ This creates or replaces a studio, clones `svaichu/my-repo` into the studio home
 
 ### Set up a Colab VM
 
+Describe the setup under the `Colab` key in `~/.config/take_me_cloud_config.yaml`:
+
+```yaml
+Colab:
+  host: colab
+  env:
+    - GH_TOKEN
+    - HF_TOKEN
+  commands:
+    - curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh
+    - curl -fsSL https://pixi.sh/install.sh | sh
+```
+
 Start the Colab VM yourself and make sure `ssh colab` works, then run:
 
 ```bash
@@ -84,7 +97,13 @@ take-me-cloud --colab
 take-me-cloud --colab other-host
 ```
 
-This adds your bash history commands to the VM and installs [Codex](https://chatgpt.com/codex) and [pixi](https://pixi.sh). If `GH_TOKEN` or `HF_TOKEN` are set in your shell, they are exported from the VM's `~/.bashrc` (stored there in plain text). It does not need Lightning credentials. The config file is only needed for bash history commands.
+| Key | Meaning |
+| --- | --- |
+| `host` | SSH host used when `--colab` has no `HOST` argument. |
+| `env` | Names of variables in your local shell to export from the VM's `~/.bashrc` (stored there in plain text). Unset ones are skipped. |
+| `commands` | Commands run on the VM in order, after the variables and bash history are set. The setup stops at the first failure. They get no input, so they must run non-interactively. |
+
+The package ships no defaults: without a key, that step is skipped, and without a host you must pass one. The example above installs [Codex](https://chatgpt.com/codex) and [pixi](https://pixi.sh). It does not need Lightning credentials.
 
 ### Bash history commands
 
@@ -121,5 +140,5 @@ uv run python -m unittest discover -s tests -v
 - `take_me_cloud/base.py`: Lightning helpers and SSH/config logic
 - `take_me_cloud/cli.py`: Argument parsing and command dispatch
 - `take_me_cloud/colab.py`: Colab VM setup over SSH
-- `take_me_cloud/history.py`: Config location and bash history helpers
+- `take_me_cloud/history.py`: Config file and bash history helpers
 - `tests/`: Unit tests for the core flows

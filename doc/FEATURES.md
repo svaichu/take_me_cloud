@@ -23,4 +23,4 @@ Functionalities:
 
 Also install code remote server for the version of vscode the user has. On the remote server, install the vscode extensions: ms-python.python, lfs.vscode-emacs-friendly, ms-toolsai.jupyter.
 
-10. Set up a Colab VM. When the cli is run with --colab [HOST] (default host: colab), connect with `ssh HOST` to a VM the user has already started, export the local GH_TOKEN and HF_TOKEN from the VM's ~/.bashrc, add the bash history commands (see 8), and install codex (https://chatgpt.com/codex/install.sh) and pixi (https://pixi.sh/install.sh).
+10. Set up a Colab VM. When the cli is run with --colab [HOST] (default host: Colab.host from the config file), connect with `ssh HOST` to a VM the user has already started, export the local variables named in Colab.env from the VM's ~/.bashrc, add the bash history commands (see 8), and run the commands in Colab.commands. The package ships no default host, variables or commands.

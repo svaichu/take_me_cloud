@@ -1,135 +1,73 @@
-import os
-import subprocess
-import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest import mock
+import json
+import tempfile
+import unittest
 
-from take_me_cloud.history import build_bash_history_script, load_bash_history_commands
-from take_me_cloud.cli import main
-from take_me_cloud.colab import build_env_script, setup_colab
-
-
-def run_in_home(script: str, home: str) -> None:
-    env = {"PATH": os.environ["PATH"], "HOME": home}
-    subprocess.run(["bash", "-c", script], check=True, env=env)
+from take_me_cloud import colab
+from take_me_cloud.config import ColabConfig, Config
 
 
-class TestBashHistory(TestCase):
-    def test_load_uses_configured_file_and_skips_comments(self) -> None:
-        with TemporaryDirectory() as tmp:
-            history = Path(tmp) / "history"
-            history.write_text("# comment\n\nnvidia-smi\n", encoding="utf-8")
-            config = Path(tmp) / "config.yaml"
-            config.write_text(f"bash_history_file: {history}\n", encoding="utf-8")
+class ColabTests(unittest.TestCase):
+	def setUp(self):
+		tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(tmp.cleanup)
+		self.sessions = Path(tmp.name) / "sessions.json"
+		mock.patch.object(colab, "SESSIONS_FILE", self.sessions).start()
+		self.run = mock.patch.object(colab, "run_colab", return_value=0).start()
+		self.addCleanup(mock.patch.stopall)
+		self.config = Config(env=(), setup_commands=("echo hi",))
 
-            with patch("take_me_cloud.history.config_path", return_value=config):
-                self.assertEqual(load_bash_history_commands(), ["nvidia-smi"])
+	def calls(self):
+		return [call.args[0] for call in self.run.call_args_list]
 
-    def test_load_defaults_to_packaged_file_without_config(self) -> None:
-        with patch("take_me_cloud.history.config_path", return_value=Path("/nonexistent")):
-            self.assertIn("uv pip list", load_bash_history_commands())
+	def test_create_allocates_then_sets_up_over_ssh(self):
+		colab.create(self.config, "box", gpu="t4", high_mem=True)
+		self.assertEqual(self.calls(), [["new", "-s", "box", "--gpu", "T4", "--high-mem"], ["ssh", "-s", "box", "--", "bash", "-s"]])
+		script = self.run.call_args_list[1].kwargs["input"]
+		self.assertIn("echo hi", script)
+		self.assertTrue(script.endswith("main </dev/null\n"))
 
-    def test_script_appends_each_command_once_and_literally(self) -> None:
-        commands = ["source $HOME/venv/bin/activate", "-n 'quoted' `x`", "uv pip list"]
-        with TemporaryDirectory() as tmp:
-            history = Path(tmp) / ".bash_history"
-            history.write_text("uv pip list", encoding="utf-8")
-            script = build_bash_history_script(commands)
+	def test_defaults_come_from_config(self):
+		config = Config(env=(), colab=ColabConfig(tpu="V5E1"))
+		colab.create(config, "box", setup=False)
+		self.assertEqual(self.calls(), [["new", "-s", "box", "--tpu", "v5e1"]])
 
-            for _ in range(2):
-                run_in_home(script, tmp)
+	def test_cli_accelerator_overrides_config(self):
+		config = Config(env=(), colab=ColabConfig(tpu="V5E1"))
+		colab.create(config, "box", gpu="L4", setup=False)
+		self.assertEqual(self.calls(), [["new", "-s", "box", "--gpu", "L4"]])
 
-            self.assertEqual(
-                history.read_text(encoding="utf-8").splitlines(),
-                ["uv pip list", *commands[:2]],
-            )
+	def test_existing_session_needs_replace(self):
+		self.sessions.write_text(json.dumps({"box": {}}))
+		with self.assertRaisesRegex(ValueError, "--replace"):
+			colab.create(self.config, "box")
+		self.run.assert_not_called()
 
+	def test_replace_stops_first(self):
+		self.sessions.write_text(json.dumps({"box": {}}))
+		colab.create(self.config, "box", replace=True, setup=False)
+		self.assertEqual(self.calls(), [["stop", "-s", "box"], ["new", "-s", "box"]])
 
-    def test_script_follows_histfile_set_by_bashrc(self) -> None:
-        with TemporaryDirectory() as tmp:
-            (Path(tmp) / ".bashrc").write_text(
-                "echo noise\nHISTFILE=$HOME/custom_history\n", encoding="utf-8"
-            )
+	def test_failed_allocation_skips_setup(self):
+		self.run.return_value = 1
+		with self.assertRaisesRegex(RuntimeError, "Creating Colab session 'box' failed"):
+			colab.create(self.config, "box")
+		self.assertEqual(len(self.calls()), 1)
 
-            run_in_home(build_bash_history_script(["uv pip list"]), tmp)
+	def test_unknown_accelerator(self):
+		with self.assertRaises(ValueError):
+			colab.accelerator_args("V100", None, False)
 
-            history = Path(tmp) / "custom_history"
-            self.assertEqual(history.read_text(encoding="utf-8"), "uv pip list\n")
+	def test_ssh_passes_command(self):
+		colab.ssh("box", ["ls", "-la"])
+		colab.ssh("box", [])
+		self.assertEqual(self.calls(), [["ssh", "-s", "box", "--", "ls", "-la"], ["ssh", "-s", "box"]])
 
-
-class TestColabEnv(TestCase):
-    def test_env_script_writes_each_variable_once_and_literally(self) -> None:
-        token = "a'b $HOME `x`"
-        with TemporaryDirectory() as tmp:
-            bashrc = Path(tmp) / ".bashrc"
-            bashrc.write_text("export GH_TOKEN=old", encoding="utf-8")
-            script = "\n".join(build_env_script({"GH_TOKEN": token}))
-
-            for _ in range(2):
-                run_in_home(script, tmp)
-
-            self.assertEqual(bashrc.read_text(encoding="utf-8").count("GH_TOKEN="), 1)
-            self.assertEqual(bashrc.stat().st_mode & 0o777, 0o600)
-            result = subprocess.run(
-                ["bash", "-c", '. "$HOME/.bashrc" && printf %s "$GH_TOKEN"'],
-                check=True, capture_output=True, text=True, env={"HOME": tmp},
-            )
-            self.assertEqual(result.stdout, token)
-
-    @patch.dict("os.environ", {"GH_TOKEN": "gh-secret"}, clear=True)
-    @patch("take_me_cloud.colab.subprocess.run")
-    def test_tokens_are_sent_on_stdin_only(self, run: Mock) -> None:
-        run.return_value = SimpleNamespace(returncode=0)
-
-        setup_colab()
-
-        self.assertNotIn("gh-secret", " ".join(run.call_args.args[0]))
-        self.assertIn("export GH_TOKEN=gh-secret", run.call_args.kwargs["input"])
-        self.assertNotIn("export HF_TOKEN", run.call_args.kwargs["input"])
+	def test_unreadable_sessions_file(self):
+		self.sessions.write_text("not json")
+		self.assertEqual(colab.local_session_names(), set())
 
 
-class TestColabSetup(TestCase):
-    @patch("take_me_cloud.colab.subprocess.run")
-    def test_setup_colab_sends_installers_over_ssh(self, run: Mock) -> None:
-        run.return_value = SimpleNamespace(returncode=0)
-
-        setup_colab()
-
-        self.assertEqual(run.call_args.args[0], ["ssh", "--", "colab", "bash", "-s"])
-        script = run.call_args.kwargs["input"]
-        self.assertIn("chatgpt.com/codex/install.sh", script)
-        self.assertIn("pixi.sh/install.sh", script)
-
-    @patch("take_me_cloud.colab.subprocess.run")
-    def test_setup_colab_reports_failure(self, run: Mock) -> None:
-        run.return_value = SimpleNamespace(returncode=255)
-
-        with self.assertRaises(RuntimeError):
-            setup_colab("colab-raven")
-
-    @patch("take_me_cloud.cli.setup_colab")
-    def test_colab_flag_defaults_host(self, setup: Mock) -> None:
-        self.assertEqual(main(["--colab"]), 0)
-        setup.assert_called_once_with("colab")
-
-
-class TestLazyLightningImport(TestCase):
-    def test_help_and_colab_do_not_import_lightning_sdk(self) -> None:
-        script = "\n".join(
-            [
-                "import sys",
-                "from take_me_cloud.cli import main",
-                "try:",
-                "    main(['--help'])",
-                "except SystemExit:",
-                "    pass",
-                "import take_me_cloud.colab",
-                "assert not [m for m in sys.modules if m.startswith('lightning')]",
-            ]
-        )
-
-        subprocess.run([sys.executable, "-c", script], check=True, capture_output=True)
-
+if __name__ == "__main__":
+	unittest.main()

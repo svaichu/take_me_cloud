@@ -13,12 +13,12 @@ General:
 
 1. `--version` / `-v` prints the version. `--help`, `--version` and every `colab` command must not import `lightning_sdk`.
 
-2. Configuration is read from `~/.config/take_me_cloud_config.yaml`. The file is optional; every key has a default. Relative paths in it start at `~/.config`. Top-level keys: `github_user`, `env`, `setup_commands`, `bash_history_file`, `vscode_settings_json`, plus `lightning:` (`machine`, `cloud`, `teamspaces`, `vscode_extensions`) and `colab:` (`gpu`, `tpu`, `high_mem`). An old 0.2 `Lightning AI:` section gives an error that says how to rename it.
+2. Configuration is read from `~/.config/take_me_cloud_config.yaml`. The file is optional; every key has a default. Relative paths in it start at `~/.config`. Top-level keys: `github_user`, `env`, `setup_commands`, `bash_history` (a list, inline), `bash_history_file`, `vscode_settings` (a mapping, written inline), `vscode_settings_json`, plus `lightning:` (`machine`, `cloud`, `teamspaces`, `vscode_extensions`) and `colab:` (`gpu`, `tpu`, `high_mem`). An old 0.2 `Lightning AI:` section gives an error that says how to rename it.
 
 3. Setup of a new machine (both providers, skipped with `--no-setup`), as one bash script:
    - add the commands from the bash history file (packaged `take_me_cloud/bash_history`, or `bash_history_file`) to the machine's HISTFILE, without duplicates;
    - export the local variables named in `env` (default GH_TOKEN, HF_TOKEN). Lightning stores them in the studio's environment through the SDK; Colab has no such API, so they are exported from `~/.bashrc` (mode 600);
-   - with `--clone REPO`, clone it (OWNER/NAME, a bare NAME under `github_user`, or a URL) into the working directory (`$HOME` on Lightning, `/content` on Colab), using GH_TOKEN for private repositories without writing it to `.git/config`, and write `.vscode/settings.json` from `vscode_settings_json` (default: the packaged file);
+   - with `--clone REPO`, clone it (OWNER/NAME, a bare NAME under `github_user`, or a URL) into the working directory (`$HOME` on Lightning, `/content` on Colab), using GH_TOKEN for private repositories without writing it to `.git/config`, and write `.vscode/settings.json` from `vscode_settings` if set, else the file `vscode_settings_json` (default: the packaged file);
    - run `setup_commands` (default: install codex and pixi);
    - Lightning only: install `lightning.vscode_extensions` with the studio's VS Code server, if one is present.
    All local inputs are read before any machine is changed.

@@ -47,8 +47,16 @@ env: [GH_TOKEN, HF_TOKEN]       # local variables passed to new machines
 setup_commands:                 # run on every new machine
   - curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh
   - curl -fsSL https://pixi.sh/install.sh | sh
-bash_history_file: ~/my_bash_history         # default: the packaged list
-vscode_settings_json: ~/my_vscode_settings.json  # default: the packaged file
+bash_history:                   # added to each new machine's bash history
+  - uv sync --active
+  - git status
+# or point to a file instead (ignored when bash_history is set):
+# bash_history_file: ~/my_bash_history         # default: the packaged list
+vscode_settings:                # written to .vscode/settings.json of a cloned repo
+  python.testing.pytestEnabled: false
+  python.testing.unittestEnabled: true
+# or point to a file instead (ignored when vscode_settings is set):
+# vscode_settings_json: ~/my_vscode_settings.json  # default: the packaged file
 
 lightning:
   machine: CPU                  # default machine

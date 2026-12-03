@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest import mock
 import tempfile
+import json
 import unittest
 
 from take_me_cloud import config as config_module
@@ -95,9 +96,26 @@ class BashHistoryTests(unittest.TestCase):
 		self.assertTrue(commands)
 		self.assertFalse(any(line.startswith("#") or not line.strip() for line in commands))
 
+	def test_inline_history_wins_over_file(self):
+		config = parse_config({"bash_history": ["ls", "", "git status"], "bash_history_file": "/nonexistent"})
+		self.assertEqual(config.bash_history_commands(), ["ls", "git status"])
+
 	def test_missing_history_file(self):
 		with self.assertRaises(ConfigError):
 			Config(bash_history_file=Path("/nonexistent/history")).bash_history_commands()
+
+
+class VscodeSettingsTests(unittest.TestCase):
+	def test_inline_settings_win_over_file(self):
+		config = parse_config({"vscode_settings": {"editor.tabSize": 2}, "vscode_settings_json": "/nonexistent.json"})
+		self.assertEqual(json.loads(config.vscode_settings()), {"editor.tabSize": 2})
+
+	def test_default_is_packaged_file(self):
+		self.assertIn("python.testing", Config().vscode_settings())
+
+	def test_inline_settings_must_be_a_mapping(self):
+		with self.assertRaises(ConfigError):
+			parse_config({"vscode_settings": ["a"]})
 
 
 if __name__ == "__main__":

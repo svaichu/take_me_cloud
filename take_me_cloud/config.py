@@ -7,6 +7,7 @@ provider SDK imports so `--help` and `--version` stay fast.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 from typing import Any
 import re
@@ -72,13 +73,19 @@ class Config:
 	env: tuple[str, ...] = DEFAULT_ENV_VARS
 	setup_commands: tuple[str, ...] = DEFAULT_SETUP_COMMANDS
 	bash_history_file: Path = PACKAGE_DIR / "bash_history"
+	# Commands written inline under 'bash_history'; they take precedence over the file.
+	bash_history: tuple[str, ...] | None = None
 	vscode_settings_json: Path = PACKAGE_DIR / "vscode_settings.json"
+	# Settings written inline under 'vscode_settings'; they take precedence over the file.
+	vscode_settings_inline: dict[str, Any] | None = None
 	lightning: LightningConfig = field(default_factory=LightningConfig)
 	colab: ColabConfig = field(default_factory=ColabConfig)
 
 	def bash_history_commands(self) -> list[str]:
 		"""Commands to add to a new machine's bash history; blank lines and # comments are skipped."""
 
+		if self.bash_history is not None:
+			return [line for line in self.bash_history if line.strip()]
 		if not self.bash_history_file.exists():
 			raise ConfigError(
 				f"bash history file not found at {self.bash_history_file}. "
@@ -88,6 +95,8 @@ class Config:
 		return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 	def vscode_settings(self) -> str:
+		if self.vscode_settings_inline is not None:
+			return json.dumps(self.vscode_settings_inline, indent=4) + "\n"
 		if not self.vscode_settings_json.exists():
 			raise ConfigError(
 				f"VS Code settings file not found at {self.vscode_settings_json}. "
@@ -196,10 +205,17 @@ def parse_config(raw: Any) -> Config:
 		kwargs["env"] = _str_list(raw["env"] or [], "env")
 	if "setup_commands" in raw:
 		kwargs["setup_commands"] = _str_list(raw["setup_commands"] or [], "setup_commands")
+	if "bash_history" in raw:
+		kwargs["bash_history"] = _str_list(raw["bash_history"] or [], "bash_history")
 	if raw.get("bash_history_file"):
 		kwargs["bash_history_file"] = _path(raw["bash_history_file"], "bash_history_file")
 	if raw.get("vscode_settings_json"):
 		kwargs["vscode_settings_json"] = _path(raw["vscode_settings_json"], "vscode_settings_json")
+	if "vscode_settings" in raw:
+		inline = raw["vscode_settings"]
+		if not isinstance(inline, dict):
+			raise ConfigError("'vscode_settings' must be a mapping of VS Code settings.")
+		kwargs["vscode_settings_inline"] = inline
 	return Config(**kwargs)
 
 

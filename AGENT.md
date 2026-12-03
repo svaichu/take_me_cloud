@@ -1,4 +1,4 @@
-This package is meant for easily spining up a cloud instance from Lightning AI studio. And adding it .ssh/config file for easy ssh access.
+This package spins up cloud machines on Lightning AI studios and Google Colab, sets them up the same way, and (for Lightning only) adds them to ~/.ssh/config for easy ssh access.
 
 Requirements are divided into multiple md files. Read them and implement the code accordingly.
 
@@ -8,4 +8,4 @@ Requirements are divided into multiple md files. Read them and implement the cod
 
 3. Create README.md according to the doc/README.md file.
 
-Follow recommended code structure and avoid legacy code.
+Follow recommended code structure and avoid legacy code. Use the current lightning_sdk and google-colab-cli APIs; check the installed versions rather than older examples.

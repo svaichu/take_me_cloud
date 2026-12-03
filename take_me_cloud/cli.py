@@ -1,141 +1,287 @@
-"""CLI for managing Lightning AI studios."""
+"""take-me-cloud: one CLI for Lightning AI studios and Google Colab runtimes."""
 
 from __future__ import annotations
 
-import importlib.metadata
 import argparse
+import importlib.metadata
 import sys
-from pathlib import Path
-import tomllib
 
-from take_me_cloud.colab import DEFAULT_COLAB_HOST, setup_colab
+from take_me_cloud.config import ConfigError, load_config
 
 
 def get_version() -> str:
-    """Return package version. Prefer installed distribution; fall back to pyproject.toml."""
-    try:
-        return importlib.metadata.version("take-me-cloud")
-    except Exception:
-        try:
-            pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
-            with pyproject.open("rb") as f:
-                data = tomllib.load(f)
-            return data.get("project", {}).get("version", "")
-        except Exception:
-            return ""
+	try:
+		return importlib.metadata.version("take-me-cloud")
+	except importlib.metadata.PackageNotFoundError:
+		return "unknown"
+
+
+def _add_setup_options(parser: argparse.ArgumentParser, *, creating: bool) -> None:
+	parser.add_argument(
+		"--clone",
+		metavar="REPO",
+		help="clone OWNER/NAME (or NAME under github_user) and add .vscode/settings.json",
+	)
+	if creating:
+		parser.add_argument("--replace", action="store_true", help="delete an existing machine with this name first")
+		parser.add_argument(
+			"--no-setup",
+			dest="setup",
+			action="store_false",
+			help="skip bash history, tokens, setup commands and the clone",
+		)
+
+
+def _lightning_parser(providers: argparse._SubParsersAction) -> None:
+	lightning = providers.add_parser(
+		"lightning",
+		aliases=["ln"],
+		help="Lightning AI studios",
+		description="Manage your Lightning AI studios. Signs in with LIGHTNING_API_KEY and "
+		"LIGHTNING_USER_ID, or the credentials saved by `lightning login`.",
+	)
+	commands = lightning.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+	def studio_command(name: str, help_text: str) -> argparse.ArgumentParser:
+		parser = commands.add_parser(name, help=help_text, description=help_text)
+		parser.add_argument("name", metavar="NAME", help="studio name")
+		parser.add_argument("-t", "--teamspace", metavar="OWNER/TEAMSPACE", help="teamspace of the studio")
+		return parser
+
+	listing = commands.add_parser("list", aliases=["ls"], help="list studios in every teamspace you can access")
+	listing.add_argument("--all", action="store_true", help="include studios created by other members")
+
+	ssh_sync = commands.add_parser(
+		"ssh-sync",
+		help="write your studios to ~/.ssh/config as SSH hosts",
+		description="Add a Host entry for each of your studios to ~/.ssh/config and remove entries for "
+		"studios that no longer exist. Non-Lightning hosts are never changed.",
+	)
+	ssh_sync.add_argument("--all", action="store_true", help="include studios created by other members")
+
+	create = studio_command("create", "create a studio, start it and set it up")
+	create.add_argument("-m", "--machine", help="machine to start on, e.g. CPU, T4, L4, A100 (default from config)")
+	create.add_argument("--cloud", help="cloud provider or cloud account, e.g. AWS, GCP")
+	create.add_argument("--interruptible", action="store_true", default=None, help="use an interruptible machine")
+	create.add_argument("--no-ssh", dest="ssh", action="store_false", help="do not add the studio to ~/.ssh/config")
+	_add_setup_options(create, creating=True)
+
+	go = commands.add_parser(
+		"go",
+		help="(re)create a studio named after a repository and clone it",
+		description="Same as: create NAME --replace --clone REPO, where NAME is the repository name.",
+	)
+	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, or NAME under github_user from the config")
+	go.add_argument("-t", "--teamspace", metavar="OWNER/TEAMSPACE")
+	go.add_argument("-m", "--machine")
+	go.add_argument("--cloud")
+	go.add_argument("--interruptible", action="store_true", default=None)
+
+	setup = studio_command("setup", "run the setup again on a running studio")
+	_add_setup_options(setup, creating=False)
+
+	start = studio_command("start", "start a stopped studio")
+	start.add_argument("-m", "--machine", help="machine to start on (default from config)")
+	start.add_argument("--interruptible", action="store_true", default=None)
+
+	studio_command("stop", "stop a running studio")
+
+	switch = studio_command("switch", "move a running studio to another machine")
+	switch.add_argument("-m", "--machine", required=True)
+	switch.add_argument("--interruptible", action="store_true")
+
+	delete = studio_command("delete", "delete a studio and its SSH host")
+	delete.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+
+
+def _colab_parser(providers: argparse._SubParsersAction) -> None:
+	colab = providers.add_parser(
+		"colab",
+		help="Google Colab runtimes",
+		description="Manage Google Colab runtimes with Google's Colab CLI. It asks you to sign in "
+		"with your Google account on first use.",
+	)
+	commands = colab.add_subparsers(dest="command", metavar="COMMAND", required=True)
+
+	def accelerator_options(parser: argparse.ArgumentParser) -> None:
+		group = parser.add_mutually_exclusive_group()
+		group.add_argument("--gpu", help="T4, L4, G4, H100 or A100 (default from config, else CPU)")
+		group.add_argument("--tpu", help="V5E1 or V6E1")
+		parser.add_argument("--high-mem", action="store_true", default=None, help="high-RAM machine (Colab Pro)")
+
+	commands.add_parser("list", aliases=["ls"], help="list your active Colab sessions")
+
+	create = commands.add_parser("create", help="allocate a runtime and set it up")
+	create.add_argument("name", metavar="NAME", help="session name")
+	accelerator_options(create)
+	_add_setup_options(create, creating=True)
+
+	go = commands.add_parser(
+		"go",
+		help="(re)create a session named after a repository and clone it",
+		description="Same as: create NAME --replace --clone REPO, where NAME is the repository name.",
+	)
+	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, or NAME under github_user from the config")
+	accelerator_options(go)
+
+	setup = commands.add_parser("setup", help="run the setup again on a session")
+	setup.add_argument("name", metavar="NAME")
+	_add_setup_options(setup, creating=False)
+
+	stop = commands.add_parser("stop", help="stop a session and release its runtime")
+	target = stop.add_mutually_exclusive_group(required=True)
+	target.add_argument("name", metavar="NAME", nargs="?")
+	target.add_argument("--all", action="store_true", help="stop every session")
+
+	ssh = commands.add_parser("ssh", help="open a shell on a session, or run CMD there")
+	ssh.add_argument("name", metavar="NAME")
+	ssh.add_argument("cmd", metavar="CMD", nargs=argparse.REMAINDER, help="command to run instead of a shell")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="take-me-cloud",
-        description="Manage Lightning AI studio access.",
-        epilog="Requires LIGHTNING_API_KEY and LIGHTNING_USER_ID to be set.",
-    )
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--list", "-ls", action="store_true", help="List accessible studios")
-    group.add_argument(
-        "--lock-ssh",
-        action="store_true",
-        help="Sync Lightning studio SSH entries in ~/.ssh/config while preserving non-Lightning hosts",
-    )
-    group.add_argument(
-        "--create-replace",
-        type=str,
-        metavar="NAME",
-        help="Create or replace a studio with the given name using defaults from config file",
-    )
-    group.add_argument(
-        "--go-studio",
-        type=str,
-        metavar="NAME",
-        help="Create or replace a studio, clone the matching repository, and install editor tooling",
-    )
-    group.add_argument(
-        "--colab",
-        type=str,
-        nargs="?",
-        const=DEFAULT_COLAB_HOST,
-        metavar="HOST",
-        help="Set up a running Colab VM over SSH: install codex and pixi, add bash history, copy GH_TOKEN and HF_TOKEN (default host: colab)",
-    )
-    group.add_argument(
-        "--version",
-        "-v",
-        action="store_true",
-        help="Show take-me-cloud version and exit",
-    )
-    return parser
+	parser = argparse.ArgumentParser(
+		prog="take-me-cloud",
+		description="Create, set up and reach cloud machines on Lightning AI and Google Colab.",
+	)
+	parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {get_version()}")
+	providers = parser.add_subparsers(dest="provider", metavar="PROVIDER", required=True)
+	_lightning_parser(providers)
+	_colab_parser(providers)
+	return parser
+
+
+def _repo_name(config, repo: str) -> str:
+	return config.repo_url(repo)[1]
+
+
+def _run_lightning(args: argparse.Namespace) -> int:
+	from take_me_cloud import lightning
+
+	command = args.command
+	if command in ("list", "ls"):
+		print(lightning.format_studios(lightning.list_studios(include_others=args.all), show_user=args.all))
+		return 0
+	if command == "ssh-sync":
+		result = lightning.sync_ssh(include_others=args.all)
+		print(
+			f"~/.ssh/config: {len(result.added)} added, {len(result.removed)} removed, "
+			f"{result.kept_other} other hosts kept."
+		)
+		for host in result.removed:
+			print(f"  removed {host}")
+		for host in result.shadowed:
+			print(f"  warning: an earlier non-Lightning entry also defines Host {host}", file=sys.stderr)
+		return 0
+	if command == "stop":
+		lightning.stop(args.name, teamspace=args.teamspace)
+		return 0
+	if command == "switch":
+		lightning.switch(args.name, args.machine, teamspace=args.teamspace, interruptible=args.interruptible)
+		return 0
+	if command == "delete":
+		lightning.delete(args.name, teamspace=args.teamspace, assume_yes=args.yes)
+		return 0
+
+	config = load_config()
+	if command == "create":
+		lightning.create(
+			config,
+			args.name,
+			teamspace=args.teamspace,
+			machine=args.machine,
+			cloud=args.cloud,
+			replace=args.replace,
+			repo=args.clone,
+			setup=args.setup,
+			ssh=args.ssh,
+			interruptible=args.interruptible,
+		)
+	elif command == "go":
+		lightning.create(
+			config,
+			_repo_name(config, args.repo),
+			teamspace=args.teamspace,
+			machine=args.machine,
+			cloud=args.cloud,
+			replace=True,
+			repo=args.repo,
+			interruptible=args.interruptible,
+		)
+	elif command == "setup":
+		lightning.setup(config, args.name, teamspace=args.teamspace, repo=args.clone)
+	elif command == "start":
+		lightning.start(
+			config, args.name, teamspace=args.teamspace, machine=args.machine, interruptible=args.interruptible
+		)
+	return 0
+
+
+def _run_colab(args: argparse.Namespace) -> int:
+	from take_me_cloud import colab
+
+	command = args.command
+	if command in ("list", "ls"):
+		colab.list_sessions()
+		return 0
+	if command == "stop":
+		colab.stop(args.name, all_sessions=args.all)
+		return 0
+	if command == "ssh":
+		cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+		return colab.ssh(args.name, cmd)
+
+	config = load_config()
+	if command == "create":
+		colab.create(
+			config,
+			args.name,
+			gpu=args.gpu,
+			tpu=args.tpu,
+			high_mem=args.high_mem,
+			replace=args.replace,
+			repo=args.clone,
+			setup=args.setup,
+		)
+	elif command == "go":
+		colab.create(
+			config,
+			_repo_name(config, args.repo),
+			gpu=args.gpu,
+			tpu=args.tpu,
+			high_mem=args.high_mem,
+			replace=True,
+			repo=args.repo,
+		)
+	elif command == "setup":
+		colab.setup(config, args.name, repo=args.clone)
+	return 0
+
+
+def _error_types() -> tuple[type[BaseException], ...]:
+	types: list[type[BaseException]] = [ConfigError, ValueError, RuntimeError, OSError]
+	try:
+		import click
+
+		types.append(click.ClickException)
+	except ImportError:
+		pass
+	return tuple(types)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if getattr(args, "version", False):
-        try:
-            ver = get_version() or "(unknown)"
-            print(ver)
-            return 0
-        except Exception as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    if args.list:
-        try:
-            from take_me_cloud import base
-
-            print(base.format_studios(base.list_existing_studios()))
-            return 0
-        except (ValueError, RuntimeError) as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    if args.lock_ssh:
-        try:
-            from take_me_cloud import base
-
-            studios = base.list_existing_studios()
-            kept_non_lightning, synced_lightning = base.lock_lightning_ssh_config(studios)
-            print(
-                "SSH config synchronized "
-                f"(lightning_hosts={synced_lightning}, non_lightning_hosts_preserved={kept_non_lightning})."
-            )
-            return 0
-        except (ValueError, RuntimeError, OSError) as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    if args.create_replace:
-        try:
-            from take_me_cloud import base
-
-            base.create_or_replace_studio(args.create_replace)
-            return 0
-        except (ValueError, RuntimeError, FileNotFoundError) as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    if args.go_studio:
-        try:
-            from take_me_cloud import base
-
-            base.go_studio(args.go_studio)
-            return 0
-        except (ValueError, RuntimeError, FileNotFoundError, OSError) as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    if args.colab:
-        try:
-            setup_colab(args.colab)
-            return 0
-        except (ValueError, RuntimeError, OSError) as exc:
-            print(f"take-me-cloud: {exc}", file=sys.stderr)
-            return 1
-
-    parser.print_help()
-    return 0
+	args = build_parser().parse_args(argv)
+	try:
+		if args.provider == "colab":
+			return _run_colab(args)
+		return _run_lightning(args)
+	except KeyboardInterrupt:
+		print("\ntake-me-cloud: interrupted", file=sys.stderr)
+		return 130
+	except _error_types() as exc:
+		message = exc.format_message() if hasattr(exc, "format_message") else str(exc)
+		print(f"take-me-cloud: {message}", file=sys.stderr)
+		return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+	raise SystemExit(main())

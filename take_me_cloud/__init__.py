@@ -1,1 +1,1 @@
-"""take_me_cloud package."""
+"""take-me-cloud: Lightning AI studios and Google Colab runtimes from one CLI."""

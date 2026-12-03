@@ -1,0 +1,22 @@
+# Testing
+
+REMEMBER: AGENT.md is the entry point for the agent.
+
+Tests live in `tests/` and use `unittest`. Run them with:
+
+    uv run python -m unittest discover -s tests -v
+
+Unit tests mock the `colab` command and lightning_sdk, so they need no account and no network, and they never touch the VS Code installed on the computer. They cover:
+
+1. Config parsing: no built-in defaults, empty values stay empty, unknown keys and wrong types are errors, per-cloud `vscode_extensions` replace the top-level list.
+2. The setup script, run for real in bash against a temporary HOME: history without duplicates, quoted tokens, clone and `.vscode/settings.json`, VS Code extensions installed once with a fake VS Code server download, a failed download only warns, re-running is safe.
+3. Colab create/replace/setup command lines, accelerators from flags and config, clone into `$HOME`, per-cloud extensions.
+4. CLI dispatch, `github_user` for a bare repository name, and that `--help` and `colab` never import lightning_sdk.
+5. Lightning create/replace/delete flows, studio listing, and that a missing machine fails before any change.
+6. `~/.ssh/config` editing: non-Lightning hosts and comments are kept, stale Lightning hosts are removed, duplicates are refused before writing.
+
+Live Lightning tests run only with `TMC_LIVE_TESTS=1` and Lightning credentials in the environment. They are read-only and use a temporary `~/.ssh/config`:
+
+1. Auth is successful.
+2. Listing studios is successful.
+3. `ssh-sync` works as expected: the Lightning hosts in the synced `~/.ssh/config` are exactly the listed studios, and the non-Lightning host is kept.

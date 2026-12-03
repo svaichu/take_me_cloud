@@ -1,0 +1,59 @@
+# Features
+
+REMEMBER: AGENT.md is the entry point for the agent.
+
+`take-me-cloud` is a CLI that creates, sets up and reaches cloud machines. **Google Colab is the primary platform**; Lightning AI is secondary. Each is a subcommand group:
+
+- `take-me-cloud colab ...`: Google Colab runtimes, through Google's official Colab CLI (`colab`, package `google-colab-cli`). Listed first in `--help`.
+- `take-me-cloud lightning ...` (alias `ln`): Lightning AI studios, through `lightning_sdk`.
+
+Both groups offer the same lifecycle where the platform allows it: list, create, go, setup, stop. New features are designed for Colab first, then brought to Lightning where it makes sense.
+
+## General
+
+1. `--version` / `-v` prints the version. `--help`, `--version` and every `colab` command must not import `lightning_sdk`.
+
+2. Errors are one line, prefixed `take-me-cloud:`, with exit code 1 (130 on Ctrl+C).
+
+## Configuration
+
+1. Read from `~/.config/take_me_cloud_config.yaml`.
+   - Only what the file sets is used: no built-in defaults, no packaged default files. A key left out, null or an empty list means "nothing". Without the file, machines are created bare.
+   - An unknown key at any level is an error naming the file and the allowed keys.
+   - Command-line flags override the file for that command only.
+   - Keys: `github_user` (text), `env` (list), `bash_history` (list), `setup_commands` (list), `vscode_settings` (mapping), `vscode_extensions` (list), `colab:` (`gpu`, `tpu`, `high_mem`, `vscode_extensions`), `lightning:` (`machine`, `cloud`, `teamspaces` with `name` and optional `machine`, `vscode_extensions`).
+   - A cloud's `vscode_extensions`, when the key is present (even empty), replaces the top-level list for that cloud. The lists are never merged.
+   - `github_user` is the owner of a repository given as a bare `NAME` (in `go` and `--clone`). Without it, a bare `NAME` is an error that says to pass `OWNER/NAME` or set `github_user`.
+
+## Setup of a machine
+
+1. One bash script, the same for both platforms, run by `create`, `go` and `setup` (skipped with `--no-setup`). Each step runs only when configured. All local inputs are read before the machine is changed. Running it again is safe.
+   1. Export the local variables named in `env` (unset ones are skipped with a warning). Colab has no environment API, so they are exported from `~/.bashrc` (mode 600, replacing earlier values). Lightning stores them in the studio's environment through the SDK.
+   2. Add `bash_history` to the HISTFILE of an interactive shell (else `~/.bash_history`), without duplicates.
+   3. With `--clone REPO`: clone `OWNER/NAME`, a bare `NAME` under `github_user`, or a URL into `$HOME` (both platforms). Keep an existing clone. Private GitHub repositories use `GH_TOKEN` without writing it to `.git/config`. Write `vscode_settings` (when set) as `.vscode/settings.json`.
+   4. Run `setup_commands` in order. The first failure fails the setup. They can't read the rest of the script from stdin.
+   5. Install the platform's VS Code extensions into `~/.vscode-server/extensions`, where VS Code Remote-SSH reads them, so they are installed without asking (workspace `recommendations` only prompt). Use a VS Code server downloaded for this, matching the local `code --version` commit (else the latest stable), and delete it afterwards. Skip the download when every extension is already there. A failure only warns.
+
+2. `go REPO` = `create NAME --replace --clone REPO`, where NAME is the repository name.
+
+## Google Colab
+
+1. Wrap the `colab` command installed with this package (next to the interpreter, else on PATH). Its own Google sign-in and session store are used. No custom login code.
+
+2. `list` / `ls`: `colab sessions`.
+
+3. `create NAME [--gpu T4|L4|G4|H100|A100 | --tpu V5E1|V6E1] [--high-mem] [--clone REPO] [--replace] [--no-setup]`: accelerator from the flags, else `colab.gpu`/`colab.tpu`/`colab.high_mem`, else a CPU runtime. An existing local session with that name is an error unless `--replace`, which stops it first. Allocate with `colab new`, then run the setup over `colab ssh -s NAME -- bash -s`.
+
+4. `go REPO [--gpu|--tpu] [--high-mem]`, `setup NAME [--clone REPO]`, `stop NAME | --all`, `ssh NAME [-- CMD ...]` (exits with the command's status).
+
+## Lightning AI
+
+1. Authentication is lightning_sdk's own (`LIGHTNING_API_KEY` and `LIGHTNING_USER_ID`, or `lightning login`). No custom login code.
+
+2. `list` / `ls`: studios in every teamspace the user is a member of (personal, organizations, other users' teamspaces), grouped by `owner/teamspace`, with name, machine and status. Only the user's own studios unless `--all`, which adds a USER column.
+
+3. `create NAME`: teamspace from `--teamspace`, else chosen from `lightning.teamspaces`, else from all accessible teamspaces (no prompt when there is one). Machine from `--machine`, else the teamspace's `machine`, else `lightning.machine`; with none, an error before anything is created or deleted (never the SDK's default machine). Cloud from `--cloud` or `lightning.cloud`. An existing studio with that name in any teamspace is an error unless `--replace`, which deletes it first. Start with the SDK's own progress bar, run the setup, then add the host to `~/.ssh/config` (`--no-ssh` skips it).
+
+4. `setup NAME`, `start NAME [-m]` (machine chosen as in `create`), `stop NAME`, `switch NAME -m MACHINE`, `delete NAME [-y]` (also removes the SSH host). `-t/--teamspace` picks the studio when the name is in several teamspaces.
+
+5. `ssh-sync [--all]`: make the Lightning hosts in `~/.ssh/config` exactly the studios from `list`. Use the SDK's standard: the `~/.ssh/lightning_ed25519` key (created and registered as `lightning` does) and its Host entry format. Never change a non-Lightning host (a Host block whose HostName is not `ssh.lightning.ai`). Remove hosts whose studio is gone. Studio names are host names, so refuse duplicates across teamspaces before writing anything. Write atomically, keeping `config.bak`.

@@ -282,10 +282,19 @@ def create(
 	setup: bool = True,
 	ssh: bool = True,
 	interruptible: bool | None = None,
+	vscode: bool = False,
 ) -> None:
-	"""Create a studio, start it, set it up and add it to ~/.ssh/config."""
+	"""Create a studio, start it, set it up and add it to ~/.ssh/config; optionally open it in VS Code."""
 
 	from lightning_sdk import Studio
+
+	code = None
+	if vscode:
+		from take_me_cloud import vscode as vscode_module
+
+		if not ssh:
+			raise ValueError("--vscode connects over SSH, so it can't be combined with --no-ssh.")
+		code = vscode_module.local_code()
 
 	plan = _plan(config, repo) if setup else None
 	teamspace = _pick_teamspace(config, teamspace)
@@ -310,6 +319,15 @@ def create(
 	if ssh:
 		_add_ssh_host(studio.name, studio.id)
 		info(f"Connect with: ssh {studio.name}")
+	if code is not None:
+		from take_me_cloud import vscode as vscode_module
+
+		home, exit_code = studio.run_with_exit_code('printf "%s" "$HOME"')
+		home = home.strip()
+		if exit_code != 0 or not home.startswith("/"):
+			raise RuntimeError(f"Could not read the home folder of studio '{studio.name}'.")
+		folder = f"{home.rstrip('/')}/{config.repo_url(repo)[1]}" if repo else home
+		vscode_module.open_remote_folder(code, studio.name, folder)
 
 
 def setup(config: Config, name: str, *, teamspace: str | None = None, repo: str | None = None) -> None:

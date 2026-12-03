@@ -217,6 +217,22 @@ class CreateTests(HomeMixin, unittest.TestCase):
 		self.assertIn("--install-extension", command)
 		self.assertIn("ms-python.python", command)
 
+	def test_go_with_vscode_opens_the_repository_in_the_studio_home(self):
+		studio_obj = self.studio_cls.return_value
+		studio_obj.run_with_exit_code.side_effect = [("ok", 0), ("/teamspace/studios/this_studio", 0)]
+		with (
+			mock.patch.object(lightning, "list_studios", return_value=[]),
+			mock.patch("take_me_cloud.vscode.local_code", return_value="/usr/bin/code"),
+			mock.patch("take_me_cloud.vscode.open_remote_folder") as open_folder,
+		):
+			lightning.create(Config(github_user="me", lightning=self.config.lightning), "box", repo="proj", vscode=True)
+		open_folder.assert_called_once_with("/usr/bin/code", "box", "/teamspace/studios/this_studio/proj")
+
+	def test_vscode_needs_ssh(self):
+		with self.assertRaisesRegex(ValueError, "--no-ssh"):
+			lightning.create(self.config, "box", ssh=False, vscode=True)
+		self.studio_cls.assert_not_called()
+
 	def test_tokens_go_to_studio_env(self):
 		config = Config(env=("TMC_TEST_TOKEN",), setup_commands=(), lightning=self.config.lightning)
 		with (

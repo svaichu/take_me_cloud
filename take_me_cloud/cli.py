@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import os
+from pathlib import Path
 import sys
 
-from take_me_cloud.config import ConfigError, load_config
+import argcomplete
+
+from take_me_cloud.config import Config, ConfigError, config_path, load_config, write_template
 
 
 def get_version() -> str:
@@ -76,6 +80,7 @@ def _lightning_parser(providers: argparse._SubParsersAction) -> None:
 	go.add_argument("-m", "--machine")
 	go.add_argument("--cloud")
 	go.add_argument("--interruptible", action="store_true", default=None)
+	go.add_argument("--vscode", action="store_true", help="open the cloned repository in VS Code over Remote-SSH")
 
 	setup = studio_command("setup", "run the setup again on a running studio")
 	_add_setup_options(setup, creating=False)
@@ -105,8 +110,10 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 
 	def accelerator_options(parser: argparse.ArgumentParser) -> None:
 		group = parser.add_mutually_exclusive_group()
-		group.add_argument("--gpu", help="T4, L4, G4, H100 or A100 (else colab.gpu from the config file, else CPU)")
-		group.add_argument("--tpu", help="V5E1 or V6E1")
+		gpu = group.add_argument("--gpu", help="T4, L4, G4, H100 or A100 (else colab.gpu from the config file, else CPU)")
+		gpu.completer = lambda **_: _colab_choices("GPUS")
+		tpu = group.add_argument("--tpu", help="V5E1 or V6E1")
+		tpu.completer = lambda **_: _colab_choices("TPUS")
 		parser.add_argument("--high-mem", action="store_true", default=None, help="high-RAM machine (Colab Pro)")
 
 	commands.add_parser("list", aliases=["ls"], help="list your active Colab sessions")
@@ -123,19 +130,60 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 	)
 	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, a URL, or just NAME to use github_user from the config")
 	accelerator_options(go)
+	go.add_argument(
+		"--vscode",
+		action="store_true",
+		help="open the repository in VS Code over Remote-SSH, through your ~/.ssh/config host colab-NAME",
+	)
+
+	def session_name(parser: argparse.ArgumentParser, **kwargs) -> None:
+		parser.add_argument("name", metavar="NAME", **kwargs).completer = _colab_sessions
 
 	setup = commands.add_parser("setup", help="run the setup again on a session")
-	setup.add_argument("name", metavar="NAME")
+	session_name(setup)
 	_add_setup_options(setup, creating=False)
 
 	stop = commands.add_parser("stop", help="stop a session and release its runtime")
 	target = stop.add_mutually_exclusive_group(required=True)
-	target.add_argument("name", metavar="NAME", nargs="?")
+	target.add_argument("name", metavar="NAME", nargs="?").completer = _colab_sessions
 	target.add_argument("--all", action="store_true", help="stop every session")
 
-	ssh = commands.add_parser("ssh", help="open a shell on a session, or run CMD there")
-	ssh.add_argument("name", metavar="NAME")
-	ssh.add_argument("cmd", metavar="CMD", nargs=argparse.REMAINDER, help="command to run instead of a shell")
+
+
+def _colab_sessions(**_) -> list[str]:
+	from take_me_cloud import colab
+
+	return sorted(colab.local_session_names())
+
+
+def _colab_choices(name: str) -> list[str]:
+	from take_me_cloud import colab
+
+	return list(getattr(colab, name))
+
+
+def _teamspaces(**_) -> list[str]:
+	try:
+		return [entry.name for entry in load_config().lightning.teamspaces]
+	except ConfigError:
+		return []
+
+
+def _tool_parsers(groups: argparse._SubParsersAction) -> None:
+	init = groups.add_parser(
+		"init",
+		help="create a config file from a template",
+		description=f"Write a commented template config file to {config_path()}, to edit.",
+	)
+	init.add_argument("--force", action="store_true", help="replace an existing config file")
+
+	completion = groups.add_parser(
+		"completion",
+		help="print or install bash completion",
+		description="Print the bash completion script, or install it with --install so Tab completes "
+		"commands, options and Colab session names.",
+	)
+	completion.add_argument("--install", action="store_true", help=f"write it to {_completion_path()}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -144,10 +192,68 @@ def build_parser() -> argparse.ArgumentParser:
 		description="Create, set up and reach Google Colab runtimes (and Lightning AI studios) from your terminal.",
 	)
 	parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {get_version()}")
-	providers = parser.add_subparsers(dest="provider", metavar="PROVIDER", required=True)
-	_colab_parser(providers)
-	_lightning_parser(providers)
+	groups = parser.add_subparsers(dest="provider", metavar="COMMAND", required=True)
+	_colab_parser(groups)
+	_lightning_parser(groups)
+	_tool_parsers(groups)
+	for action in parser._actions:
+		if isinstance(action, argparse._SubParsersAction):
+			_complete_teamspaces(action)
 	return parser
+
+
+def _complete_teamspaces(groups: argparse._SubParsersAction) -> None:
+	for parser in groups.choices.values():
+		for action in parser._actions:
+			if "--teamspace" in action.option_strings:
+				action.completer = _teamspaces
+			if isinstance(action, argparse._SubParsersAction):
+				_complete_teamspaces(action)
+
+
+# --- init and completion ----------------------------------------------------------
+
+COMPLETION_COMMAND = "take-me-cloud"
+
+
+def _completion_path() -> Path:
+	"""Where bash-completion looks for a user's completions, loaded on first Tab."""
+
+	user_dir = os.environ.get("BASH_COMPLETION_USER_DIR")
+	if user_dir:
+		return Path(user_dir) / "completions" / COMPLETION_COMMAND
+	data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+	return Path(data) / "bash-completion" / "completions" / COMPLETION_COMMAND
+
+
+def _run_init(args: argparse.Namespace) -> int:
+	path = write_template(force=args.force)
+	print(f"Wrote {path}. Edit it, then run: take-me-cloud colab go OWNER/REPO")
+	return 0
+
+
+def _run_completion(args: argparse.Namespace) -> int:
+	script = argcomplete.shellcode([COMPLETION_COMMAND], shell="bash")
+	if not args.install:
+		sys.stdout.write(script)
+		return 0
+	path = _completion_path()
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(script, encoding="utf-8")
+	print(f"Installed bash completion in {path}.")
+	print(f"New terminals load it by themselves. In a terminal that is already open, run: source {path}")
+	print("Without the bash-completion package, add that line to ~/.bashrc.")
+	return 0
+
+
+def _load_config() -> Config:
+	if not config_path().exists():
+		print(
+			f"take-me-cloud: no config file at {config_path()}, so the machine gets no setup. "
+			"Run `take-me-cloud init` to create one.",
+			file=sys.stderr,
+		)
+	return load_config()
 
 
 def _repo_name(config, repo: str) -> str:
@@ -182,7 +288,7 @@ def _run_lightning(args: argparse.Namespace) -> int:
 		lightning.delete(args.name, teamspace=args.teamspace, assume_yes=args.yes)
 		return 0
 
-	config = load_config()
+	config = _load_config()
 	if command == "create":
 		lightning.create(
 			config,
@@ -206,6 +312,7 @@ def _run_lightning(args: argparse.Namespace) -> int:
 			replace=True,
 			repo=args.repo,
 			interruptible=args.interruptible,
+			vscode=args.vscode,
 		)
 	elif command == "setup":
 		lightning.setup(config, args.name, teamspace=args.teamspace, repo=args.clone)
@@ -226,11 +333,8 @@ def _run_colab(args: argparse.Namespace) -> int:
 	if command == "stop":
 		colab.stop(args.name, all_sessions=args.all)
 		return 0
-	if command == "ssh":
-		cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
-		return colab.ssh(args.name, cmd)
 
-	config = load_config()
+	config = _load_config()
 	if command == "create":
 		colab.create(
 			config,
@@ -251,6 +355,7 @@ def _run_colab(args: argparse.Namespace) -> int:
 			high_mem=args.high_mem,
 			replace=True,
 			repo=args.repo,
+			vscode=args.vscode,
 		)
 	elif command == "setup":
 		colab.setup(config, args.name, repo=args.clone)
@@ -269,10 +374,17 @@ def _error_types() -> tuple[type[BaseException], ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-	args = build_parser().parse_args(argv)
+	parser = build_parser()
+	# Answers Tab completion requests from the bash completion script, then exits; else does nothing.
+	argcomplete.autocomplete(parser, always_complete_options=False)
+	args = parser.parse_args(argv)
 	try:
 		if args.provider == "colab":
 			return _run_colab(args)
+		if args.provider == "init":
+			return _run_init(args)
+		if args.provider == "completion":
+			return _run_completion(args)
 		return _run_lightning(args)
 	except KeyboardInterrupt:
 		print("\ntake-me-cloud: interrupted", file=sys.stderr)

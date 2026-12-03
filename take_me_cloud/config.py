@@ -239,3 +239,59 @@ def load_config() -> Config:
 		return parse_config(raw)
 	except ConfigError as exc:
 		raise ConfigError(f"{path}: {exc}") from exc
+
+
+CONFIG_TEMPLATE = """\
+# take-me-cloud configuration. Only what is set here is used: a key that is left
+# out (or commented out) means "nothing", and an unknown key is an error.
+# Every key: https://github.com/svaichu/take_me_cloud/blob/main/docs/configuration.md
+
+# Owner of a repository given as just NAME, as in `take-me-cloud colab go my-project`.
+# github_user: your-github-name
+
+# Local variables passed to every new machine. Names only: the values come from your shell.
+env:
+  - GH_TOKEN          # also lets --clone fetch private GitHub repositories
+  - HF_TOKEN
+
+# Added to the bash history of every new machine (Ctrl+R). Quote a command with ": " or " #".
+bash_history:
+  - nvidia-smi
+  # - uv sync
+
+# Run on every new machine, in order. The setup stops at the first failure.
+setup_commands:
+  - curl -LsSf https://astral.sh/uv/install.sh | sh
+  # - curl -fsSL https://pixi.sh/install.sh | sh
+
+# Written as .vscode/settings.json into a repository cloned with --clone or go.
+# vscode_settings:
+#   editor.formatOnSave: true
+
+# VS Code extensions installed on every machine, ready for VS Code Remote-SSH.
+vscode_extensions:
+  - ms-python.python
+  # - ms-toolsai.jupyter
+
+colab:
+  # gpu: T4             # T4, L4, G4, H100 or A100; or tpu: V5E1. Leave both out for CPU
+  high_mem: false       # high-RAM machine (Colab Pro)
+  # vscode_extensions: []   # a list here replaces the top-level one on Colab
+
+# lightning:
+#   machine: CPU        # machine when --machine is not given
+#   teamspaces:
+#     - name: me/my-teamspace
+#   vscode_extensions: []
+"""
+
+
+def write_template(force: bool = False) -> Path:
+	"""Write CONFIG_TEMPLATE to the config path; an existing file is kept unless `force`."""
+
+	path = config_path()
+	if path.exists() and not force:
+		raise ConfigError(f"{path} already exists. Edit it, or pass --force to replace it with the template.")
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(CONFIG_TEMPLATE, encoding="utf-8")
+	return path

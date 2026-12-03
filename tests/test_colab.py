@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest import mock
 import json
+import subprocess
 import tempfile
 import unittest
 
@@ -75,14 +76,52 @@ class ColabTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			colab.accelerator_args("V100", None, False)
 
-	def test_ssh_passes_command(self):
-		colab.ssh("box", ["ls", "-la"])
-		colab.ssh("box", [])
-		self.assertEqual(self.calls(), [["ssh", "-s", "box", "--", "ls", "-la"], ["ssh", "-s", "box"]])
-
 	def test_unreadable_sessions_file(self):
 		self.sessions.write_text("not json")
 		self.assertEqual(colab.local_session_names(), set())
+
+
+def ssh_g(proxy: str | None, code: int = 0):
+	"""What `ssh -G HOST` prints for a host with this ProxyCommand."""
+
+	lines = ["user root", "hostname colab-box"] + ([f"proxycommand {proxy}"] if proxy else [])
+	return subprocess.CompletedProcess([], code, stdout="\n".join(lines) + "\n")
+
+
+class ColabVscodeTests(unittest.TestCase):
+	def setUp(self):
+		tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(tmp.cleanup)
+		mock.patch.object(colab, "SESSIONS_FILE", Path(tmp.name) / "sessions.json").start()
+		self.run = mock.patch.object(colab, "run_colab", return_value=0).start()
+		mock.patch("take_me_cloud.bootstrap.local_vscode_commit", return_value=None).start()
+		self.local_code = mock.patch("take_me_cloud.vscode.local_code", return_value="/usr/bin/code").start()
+		self.open_folder = mock.patch("take_me_cloud.vscode.open_remote_folder").start()
+		mock.patch.object(colab, "remote_home", return_value="/root").start()
+		self.ssh_g = mock.patch.object(
+			colab.subprocess, "run", return_value=ssh_g("sh -c 'colab ssh --proxy-mode -s \"${1#colab-}\"' _ colab-proj")
+		).start()
+		self.addCleanup(mock.patch.stopall)
+
+	def test_go_with_vscode_opens_the_repository_through_the_users_host(self):
+		colab.create(Config(github_user="me"), "proj", replace=True, repo="proj", vscode=True)
+		self.ssh_g.assert_called_once()
+		self.assertEqual(self.ssh_g.call_args.args[0], ["ssh", "-G", "colab-proj"])
+		self.open_folder.assert_called_once_with("/usr/bin/code", "colab-proj", "/root/proj")
+
+	def test_vscode_is_checked_before_the_runtime_is_created(self):
+		self.local_code.side_effect = RuntimeError("no code")
+		with self.assertRaisesRegex(RuntimeError, "no code"):
+			colab.create(Config(), "box", vscode=True)
+		self.run.assert_not_called()
+
+	def test_host_without_the_colab_proxy_fails_before_anything(self):
+		for result in (ssh_g(None), ssh_g("nc %h %p"), ssh_g("x --proxy-mode", code=255)):
+			with self.subTest(result=result.stdout):
+				self.ssh_g.return_value = result
+				with self.assertRaisesRegex(RuntimeError, "Host colab-\\*"):
+					colab.create(Config(), "box", vscode=True)
+		self.run.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -3,6 +3,10 @@
 The `colab` command signs in with your Google account on first use and keeps
 its sessions in ~/.config/colab-cli/sessions.json. Commands run on a runtime
 over `colab ssh`, which needs ~/.ssh/id_ed25519 or ~/.ssh/id_ecdsa.
+
+SSH access to a session is up to your own ~/.ssh/config. `--vscode` connects
+to the host `colab-NAME`, which you set up once with a `Host colab-*` entry whose
+ProxyCommand is `colab ssh --proxy-mode -s NAME` (see docs/colab.md).
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ COLAB_WORKDIR = "$HOME"
 GPUS = ("T4", "L4", "G4", "H100", "A100")
 TPUS = ("V5E1", "V6E1")
 SESSIONS_FILE = Path.home() / ".config" / "colab-cli" / "sessions.json"
+# The ~/.ssh/config host `--vscode` connects to for session NAME.
+SSH_HOST_PREFIX = "colab-"
 
 
 def colab_bin() -> str:
@@ -97,6 +103,42 @@ def _run_setup(name: str, plan: bootstrap.SetupPlan) -> None:
 	_check(["ssh", "-s", name, "--", "bash", "-s"], f"Setup on Colab session '{name}'", input=bootstrap.build_script(plan))
 
 
+# --- VS Code -----------------------------------------------------------------------
+
+
+def ssh_host(name: str) -> str:
+	"""The SSH host of a session, checked to go through the Colab CLI's proxy in ~/.ssh/config."""
+
+	host = SSH_HOST_PREFIX + name
+	try:
+		resolved = subprocess.run(["ssh", "-G", host], capture_output=True, text=True, timeout=30)
+	except (OSError, subprocess.SubprocessError) as exc:
+		raise RuntimeError(f"Could not run `ssh -G {host}`: {exc}") from exc
+	proxy = next(
+		(line.split(maxsplit=1)[1] for line in resolved.stdout.splitlines() if line.lower().startswith("proxycommand ")),
+		"",
+	)
+	if resolved.returncode != 0 or "--proxy-mode" not in proxy:
+		raise RuntimeError(
+			f"--vscode connects to the SSH host {host}, but ~/.ssh/config doesn't send it through the Colab CLI. "
+			"Add a `Host colab-*` entry with `ProxyCommand sh -c 'colab ssh --proxy-mode -s \"${1#colab-}\"' _ %n` "
+			"(see docs/colab.md)."
+		)
+	return host
+
+
+def remote_home(name: str) -> str:
+	"""The runtime's home folder, where repositories are cloned."""
+
+	result = subprocess.run(
+		[colab_bin(), "ssh", "-s", name, "--", 'printf "%s\\n" "$HOME"'], capture_output=True, text=True, timeout=300
+	)
+	lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("/")]
+	if result.returncode != 0 or not lines:
+		raise RuntimeError(f"Could not read the home folder of Colab session '{name}'.")
+	return lines[-1]
+
+
 def create(
 	config: Config,
 	name: str,
@@ -107,9 +149,16 @@ def create(
 	replace: bool = False,
 	repo: str | None = None,
 	setup: bool = True,
+	vscode: bool = False,
 ) -> None:
-	"""Allocate a runtime, then set it up."""
+	"""Allocate a runtime, then set it up; with `vscode`, open it (or its repository) in VS Code."""
 
+	code = None
+	if vscode:
+		from take_me_cloud import vscode as vscode_module
+
+		code = vscode_module.local_code()
+		host = ssh_host(name)
 	if not gpu and not tpu:
 		gpu, tpu = config.colab.gpu, config.colab.tpu
 	args = accelerator_args(gpu, tpu, config.colab.high_mem if high_mem is None else high_mem)
@@ -123,7 +172,12 @@ def create(
 	_check(["new", "-s", name, *args], f"Creating Colab session '{name}'")
 	if plan is not None:
 		_run_setup(name, plan)
-	info(f"Open a shell with: take-me-cloud colab ssh {name}")
+	if code is not None:
+		from take_me_cloud import vscode as vscode_module
+
+		home = remote_home(name)
+		folder = f"{home.rstrip('/')}/{config.repo_url(repo)[1]}" if repo else home
+		vscode_module.open_remote_folder(code, host, folder)
 
 
 def setup(config: Config, name: str, *, repo: str | None = None) -> None:
@@ -132,7 +186,3 @@ def setup(config: Config, name: str, *, repo: str | None = None) -> None:
 
 def stop(name: str | None, *, all_sessions: bool = False) -> None:
 	_check(["stop", "--all"] if all_sessions else ["stop", "-s", name or ""], "Stopping Colab session")
-
-
-def ssh(name: str, command: Sequence[str]) -> int:
-	return run_colab(["ssh", "-s", name, *(["--", *command] if command else [])])

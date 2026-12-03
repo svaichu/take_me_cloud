@@ -5,6 +5,7 @@ description = "Create, set up and reach Google Colab runtimes (and Lightning AI 
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "argcomplete>=3.5",
     "google-colab-cli>=0.8.0",
     "lightning-sdk>=2026.11.30",
     "pyyaml>=6.0",

@@ -1,6 +1,6 @@
 [project]
 name = "take-me-cloud"
-version = "0.3.0"
+version = "0.4.0"
 description = "Create, set up and reach Google Colab runtimes (and Lightning AI studios) from your terminal"
 readme = "README.md"
 requires-python = ">=3.13"

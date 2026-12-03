@@ -15,6 +15,7 @@ class ColabTests(unittest.TestCase):
 		self.sessions = Path(tmp.name) / "sessions.json"
 		mock.patch.object(colab, "SESSIONS_FILE", self.sessions).start()
 		self.run = mock.patch.object(colab, "run_colab", return_value=0).start()
+		mock.patch("take_me_cloud.bootstrap.local_vscode_commit", return_value=None).start()
 		self.addCleanup(mock.patch.stopall)
 		self.config = Config(env=(), setup_commands=("echo hi",))
 
@@ -27,6 +28,21 @@ class ColabTests(unittest.TestCase):
 		script = self.run.call_args_list[1].kwargs["input"]
 		self.assertIn("echo hi", script)
 		self.assertTrue(script.endswith("main </dev/null\n"))
+
+	def test_clone_goes_into_home(self):
+		colab.setup(self.config, "box", repo="me/proj")
+		script = self.run.call_args.kwargs["input"]
+		self.assertIn('"$HOME/proj"', script)
+		self.assertNotIn("/content", script)
+
+	def test_colab_gets_its_vscode_extensions(self):
+		config = Config(vscode_extensions=("ms-python.python",), colab=ColabConfig(vscode_extensions=("ms-toolsai.jupyter",)))
+		colab.setup(config, "box", repo="me/proj")
+		script = self.run.call_args.kwargs["input"]
+		self.assertIn("ms-toolsai.jupyter", script)
+		self.assertNotIn("ms-python.python", script)
+		self.assertIn("--install-extension", script)
+		self.assertNotIn("extensions.json", script)
 
 	def test_defaults_come_from_config(self):
 		config = Config(env=(), colab=ColabConfig(tpu="V5E1"))

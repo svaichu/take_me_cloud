@@ -1,7 +1,9 @@
 """User configuration, read from ~/.config/take_me_cloud_config.yaml.
 
-The file is optional: every key has a default. Keep this module free of
-provider SDK imports so `--help` and `--version` stay fast.
+Only what the file sets is used: there are no built-in defaults. A key that is
+left out means "nothing" (no tokens, no setup commands, no history, ...), and
+an unknown key is an error, so a typo is never silently ignored. Keep this
+module free of provider SDK imports so `--help` and `--version` stay fast.
 """
 
 from __future__ import annotations
@@ -17,23 +19,23 @@ import yaml
 
 CONFIG_FILENAME = "take_me_cloud_config.yaml"
 _REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-PACKAGE_DIR = Path(__file__).resolve().parent
 
-DEFAULT_ENV_VARS = ("GH_TOKEN", "HF_TOKEN")
-DEFAULT_SETUP_COMMANDS = (
-	"curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-	"curl -fsSL https://pixi.sh/install.sh | sh",
-)
-DEFAULT_VSCODE_EXTENSIONS = (
-	"ms-python.python",
-	"lfs.vscode-emacs-friendly",
-	"ms-toolsai.jupyter",
-)
-DEFAULT_LIGHTNING_MACHINE = "CPU"
+_TOP_LEVEL_KEYS = {
+	"github_user",
+	"env",
+	"setup_commands",
+	"bash_history",
+	"vscode_settings",
+	"vscode_extensions",
+	"lightning",
+	"colab",
+}
+_LIGHTNING_KEYS = {"machine", "cloud", "teamspaces", "vscode_extensions"}
+_COLAB_KEYS = {"gpu", "tpu", "high_mem", "vscode_extensions"}
 
 
 class ConfigError(ValueError):
-	"""The config file is missing a value or has one of the wrong type."""
+	"""The config file has an unknown key, or a value of the wrong type."""
 
 
 def config_path() -> Path:
@@ -48,12 +50,15 @@ class LightningTeamspace:
 
 @dataclass(frozen=True)
 class LightningConfig:
-	machine: str = DEFAULT_LIGHTNING_MACHINE
+	machine: str | None = None
 	cloud: str | None = None
 	teamspaces: tuple[LightningTeamspace, ...] = ()
-	vscode_extensions: tuple[str, ...] = DEFAULT_VSCODE_EXTENSIONS
+	# None: use the top-level `vscode_extensions`. A list, even an empty one, replaces it.
+	vscode_extensions: tuple[str, ...] | None = None
 
-	def machine_for(self, teamspace: str) -> str:
+	def machine_for(self, teamspace: str) -> str | None:
+		"""The teamspace's own machine, else `lightning.machine`, else None."""
+
 		for entry in self.teamspaces:
 			if entry.name == teamspace and entry.machine:
 				return entry.machine
@@ -65,44 +70,33 @@ class ColabConfig:
 	gpu: str | None = None
 	tpu: str | None = None
 	high_mem: bool = False
+	# None: use the top-level `vscode_extensions`. A list, even an empty one, replaces it.
+	vscode_extensions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
 class Config:
 	github_user: str | None = None
-	env: tuple[str, ...] = DEFAULT_ENV_VARS
-	setup_commands: tuple[str, ...] = DEFAULT_SETUP_COMMANDS
-	bash_history_file: Path = PACKAGE_DIR / "bash_history"
-	# Commands written inline under 'bash_history'; they take precedence over the file.
-	bash_history: tuple[str, ...] | None = None
-	vscode_settings_json: Path = PACKAGE_DIR / "vscode_settings.json"
-	# Settings written inline under 'vscode_settings'; they take precedence over the file.
-	vscode_settings_inline: dict[str, Any] | None = None
+	env: tuple[str, ...] = ()
+	setup_commands: tuple[str, ...] = ()
+	bash_history: tuple[str, ...] = ()
+	vscode_settings: dict[str, Any] | None = None
+	vscode_extensions: tuple[str, ...] = ()
 	lightning: LightningConfig = field(default_factory=LightningConfig)
 	colab: ColabConfig = field(default_factory=ColabConfig)
 
-	def bash_history_commands(self) -> list[str]:
-		"""Commands to add to a new machine's bash history; blank lines and # comments are skipped."""
+	def vscode_settings_text(self) -> str | None:
+		"""`vscode_settings` as the text of a .vscode/settings.json, or None when it is not set."""
 
-		if self.bash_history is not None:
-			return [line for line in self.bash_history if line.strip()]
-		if not self.bash_history_file.exists():
-			raise ConfigError(
-				f"bash history file not found at {self.bash_history_file}. "
-				"Update 'bash_history_file' in the config file."
-			)
-		lines = self.bash_history_file.read_text(encoding="utf-8").splitlines()
-		return [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+		if self.vscode_settings is None:
+			return None
+		return json.dumps(self.vscode_settings, indent=4) + "\n"
 
-	def vscode_settings(self) -> str:
-		if self.vscode_settings_inline is not None:
-			return json.dumps(self.vscode_settings_inline, indent=4) + "\n"
-		if not self.vscode_settings_json.exists():
-			raise ConfigError(
-				f"VS Code settings file not found at {self.vscode_settings_json}. "
-				"Update 'vscode_settings_json' in the config file."
-			)
-		return self.vscode_settings_json.read_text(encoding="utf-8")
+	def vscode_extensions_for(self, cloud: str) -> tuple[str, ...]:
+		"""The cloud's own `vscode_extensions` when its section sets the key, else the top-level list."""
+
+		own = {"lightning": self.lightning, "colab": self.colab}[cloud].vscode_extensions
+		return self.vscode_extensions if own is None else own
 
 	def repo_url(self, repo: str) -> tuple[str, str]:
 		"""Return (clone URL, directory name) for 'owner/name', a bare 'name', or a full URL."""
@@ -126,18 +120,21 @@ class Config:
 		return f"https://github.com/{owner}/{name}.git", name
 
 
-def _path(value: Any, key: str) -> Path:
-	if not isinstance(value, str) or not value:
-		raise ConfigError(f"'{key}' must be a path.")
-	path = Path(value).expanduser()
-	# Relative paths start at ~/.config, next to the config file.
-	return path if path.is_absolute() else config_path().parent / path
+def _check_keys(section: dict[str, Any], allowed: set[str], where: str) -> None:
+	unknown = sorted(str(key) for key in section if key not in allowed)
+	if unknown:
+		raise ConfigError(
+			f"Unknown key{'s' if len(unknown) > 1 else ''} {', '.join(repr(key) for key in unknown)} {where}. "
+			f"Allowed: {', '.join(sorted(allowed))}."
+		)
 
 
 def _str_list(value: Any, key: str) -> tuple[str, ...]:
+	if value is None:
+		return ()
 	if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
 		raise ConfigError(f"'{key}' must be a list of strings.")
-	return tuple(value)
+	return tuple(item for item in value if item.strip())
 
 
 def _optional_str(value: Any, key: str) -> str | None:
@@ -145,45 +142,65 @@ def _optional_str(value: Any, key: str) -> str | None:
 		return None
 	if not isinstance(value, (str, int)):
 		raise ConfigError(f"'{key}' must be a string.")
-	return str(value)
+	return str(value) or None
 
 
-def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
-	section = raw.get(key) or {}
+def _bool(value: Any, key: str) -> bool:
+	if value is None:
+		return False
+	if not isinstance(value, bool):
+		raise ConfigError(f"'{key}' must be true or false.")
+	return value
+
+
+def _section(raw: dict[str, Any], key: str, allowed: set[str]) -> dict[str, Any]:
+	section = raw.get(key)
+	if section is None:
+		return {}
 	if not isinstance(section, dict):
 		raise ConfigError(f"'{key}' must be a mapping.")
+	_check_keys(section, allowed, f"in '{key}'")
 	return section
 
 
+def _extensions_override(section: dict[str, Any], name: str) -> tuple[str, ...] | None:
+	if "vscode_extensions" not in section:
+		return None
+	return _str_list(section["vscode_extensions"], f"{name}.vscode_extensions")
+
+
 def _lightning(raw: dict[str, Any]) -> LightningConfig:
-	section = _section(raw, "lightning")
+	section = _section(raw, "lightning", _LIGHTNING_KEYS)
 	teamspaces = []
 	for entry in section.get("teamspaces") or []:
 		if isinstance(entry, str):
 			entry = {"name": entry}
 		if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or "/" not in entry["name"]:
 			raise ConfigError("Each entry in 'lightning.teamspaces' needs a 'name' of the form OWNER/TEAMSPACE.")
+		_check_keys(entry, {"name", "machine"}, "in a 'lightning.teamspaces' entry")
 		teamspaces.append(
 			LightningTeamspace(name=entry["name"], machine=_optional_str(entry.get("machine"), "machine"))
 		)
-
-	kwargs: dict[str, Any] = {"teamspaces": tuple(teamspaces)}
-	if "machine" in section:
-		kwargs["machine"] = _optional_str(section["machine"], "lightning.machine") or DEFAULT_LIGHTNING_MACHINE
-	if "cloud" in section:
-		kwargs["cloud"] = _optional_str(section["cloud"], "lightning.cloud")
-	if "vscode_extensions" in section:
-		kwargs["vscode_extensions"] = _str_list(section["vscode_extensions"] or [], "lightning.vscode_extensions")
-	return LightningConfig(**kwargs)
+	return LightningConfig(
+		machine=_optional_str(section.get("machine"), "lightning.machine"),
+		cloud=_optional_str(section.get("cloud"), "lightning.cloud"),
+		teamspaces=tuple(teamspaces),
+		vscode_extensions=_extensions_override(section, "lightning"),
+	)
 
 
 def _colab(raw: dict[str, Any]) -> ColabConfig:
-	section = _section(raw, "colab")
+	section = _section(raw, "colab", _COLAB_KEYS)
 	gpu = _optional_str(section.get("gpu"), "colab.gpu")
 	tpu = _optional_str(section.get("tpu"), "colab.tpu")
 	if gpu and tpu:
 		raise ConfigError("Set only one of 'colab.gpu' and 'colab.tpu'.")
-	return ColabConfig(gpu=gpu, tpu=tpu, high_mem=bool(section.get("high_mem", False)))
+	return ColabConfig(
+		gpu=gpu,
+		tpu=tpu,
+		high_mem=_bool(section.get("high_mem"), "colab.high_mem"),
+		vscode_extensions=_extensions_override(section, "colab"),
+	)
 
 
 def parse_config(raw: Any) -> Config:
@@ -191,35 +208,26 @@ def parse_config(raw: Any) -> Config:
 		raw = {}
 	if not isinstance(raw, dict):
 		raise ConfigError("The config file must be a YAML mapping.")
-	if "Lightning AI" in raw:
-		raise ConfigError(
-			"The 'Lightning AI' section is from take-me-cloud 0.2. Rename it to 'lightning', "
-			"'machine_default' to 'machine', 'cloud_provider' to 'cloud' and 'teamspace' to 'teamspaces' "
-			"(see the README)."
-		)
+	_check_keys(raw, _TOP_LEVEL_KEYS, "at the top level of the config file")
 
-	kwargs: dict[str, Any] = {"lightning": _lightning(raw), "colab": _colab(raw)}
-	if "github_user" in raw:
-		kwargs["github_user"] = _optional_str(raw["github_user"], "github_user")
-	if "env" in raw:
-		kwargs["env"] = _str_list(raw["env"] or [], "env")
-	if "setup_commands" in raw:
-		kwargs["setup_commands"] = _str_list(raw["setup_commands"] or [], "setup_commands")
-	if "bash_history" in raw:
-		kwargs["bash_history"] = _str_list(raw["bash_history"] or [], "bash_history")
-	if raw.get("bash_history_file"):
-		kwargs["bash_history_file"] = _path(raw["bash_history_file"], "bash_history_file")
-	if raw.get("vscode_settings_json"):
-		kwargs["vscode_settings_json"] = _path(raw["vscode_settings_json"], "vscode_settings_json")
-	if "vscode_settings" in raw:
-		inline = raw["vscode_settings"]
-		if not isinstance(inline, dict):
-			raise ConfigError("'vscode_settings' must be a mapping of VS Code settings.")
-		kwargs["vscode_settings_inline"] = inline
-	return Config(**kwargs)
+	settings = raw.get("vscode_settings")
+	if settings is not None and not isinstance(settings, dict):
+		raise ConfigError("'vscode_settings' must be a mapping of VS Code settings.")
+	return Config(
+		github_user=_optional_str(raw.get("github_user"), "github_user"),
+		env=_str_list(raw.get("env"), "env"),
+		setup_commands=_str_list(raw.get("setup_commands"), "setup_commands"),
+		bash_history=_str_list(raw.get("bash_history"), "bash_history"),
+		vscode_settings=settings,
+		vscode_extensions=_str_list(raw.get("vscode_extensions"), "vscode_extensions"),
+		lightning=_lightning(raw),
+		colab=_colab(raw),
+	)
 
 
 def load_config() -> Config:
+	"""The config file's values; an empty Config when the file does not exist."""
+
 	path = config_path()
 	if not path.exists():
 		return Config()
@@ -227,4 +235,7 @@ def load_config() -> Config:
 		raw = yaml.safe_load(path.read_text(encoding="utf-8"))
 	except yaml.YAMLError as exc:
 		raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
-	return parse_config(raw)
+	try:
+		return parse_config(raw)
+	except ConfigError as exc:
+		raise ConfigError(f"{path}: {exc}") from exc

@@ -9,11 +9,16 @@ from take_me_cloud.config import Config, ConfigError, load_config, parse_config
 
 
 class ParseConfigTests(unittest.TestCase):
-	def test_empty_file_gives_defaults(self):
+	def test_empty_file_sets_nothing(self):
 		config = parse_config(None)
 		self.assertEqual(config, Config())
-		self.assertEqual(config.lightning.machine, "CPU")
-		self.assertEqual(config.env, ("GH_TOKEN", "HF_TOKEN"))
+		self.assertIsNone(config.lightning.machine)
+		self.assertEqual(config.env, ())
+		self.assertEqual(config.setup_commands, ())
+		self.assertEqual(config.bash_history, ())
+		self.assertEqual(config.vscode_extensions_for("lightning"), ())
+		self.assertEqual(config.vscode_extensions_for("colab"), ())
+		self.assertIsNone(config.vscode_settings_text())
 
 	def test_full_config(self):
 		config = parse_config(
@@ -21,11 +26,13 @@ class ParseConfigTests(unittest.TestCase):
 				"github_user": "me",
 				"env": ["A"],
 				"setup_commands": ["echo hi"],
+				"bash_history": ["ls", "", "git status"],
+				"vscode_settings": {"editor.tabSize": 2},
 				"lightning": {
 					"machine": "T4",
 					"cloud": "AWS",
 					"teamspaces": ["me/one", {"name": "org/two", "machine": "L4"}],
-					"vscode_extensions": [],
+					"vscode_extensions": ["ms-python.python"],
 				},
 				"colab": {"gpu": "T4", "high_mem": True},
 			}
@@ -33,16 +40,61 @@ class ParseConfigTests(unittest.TestCase):
 		self.assertEqual(config.github_user, "me")
 		self.assertEqual(config.env, ("A",))
 		self.assertEqual(config.setup_commands, ("echo hi",))
+		self.assertEqual(config.bash_history, ("ls", "git status"))
+		self.assertEqual(json.loads(config.vscode_settings_text()), {"editor.tabSize": 2})
 		self.assertEqual([entry.name for entry in config.lightning.teamspaces], ["me/one", "org/two"])
 		self.assertEqual(config.lightning.machine_for("org/two"), "L4")
 		self.assertEqual(config.lightning.machine_for("me/one"), "T4")
-		self.assertEqual(config.lightning.vscode_extensions, ())
+		self.assertEqual(config.vscode_extensions_for("lightning"), ("ms-python.python",))
 		self.assertEqual(config.colab.gpu, "T4")
 		self.assertTrue(config.colab.high_mem)
 
-	def test_old_section_is_explained(self):
-		with self.assertRaisesRegex(ConfigError, "Rename it to 'lightning'"):
-			parse_config({"Lightning AI": {"machine_default": "T4"}})
+	def test_vscode_extensions_per_cloud_replace_the_shared_list(self):
+		config = parse_config(
+			{
+				"vscode_extensions": ["ms-python.python", "ms-toolsai.jupyter"],
+				"lightning": {"vscode_extensions": ["ms-python.python"]},
+				"colab": {"gpu": "T4"},
+			}
+		)
+		self.assertEqual(config.vscode_extensions_for("lightning"), ("ms-python.python",))
+		self.assertEqual(config.vscode_extensions_for("colab"), ("ms-python.python", "ms-toolsai.jupyter"))
+
+	def test_empty_cloud_extensions_turn_them_off_for_that_cloud(self):
+		for value in ([], None):
+			with self.subTest(value=value):
+				config = parse_config({"vscode_extensions": ["ms-python.python"], "colab": {"vscode_extensions": value}})
+				self.assertEqual(config.vscode_extensions_for("colab"), ())
+				self.assertEqual(config.vscode_extensions_for("lightning"), ("ms-python.python",))
+
+	def test_values_set_to_nothing_stay_empty(self):
+		config = parse_config({"env": None, "setup_commands": [], "lightning": {"machine": None}})
+		self.assertEqual(config.env, ())
+		self.assertEqual(config.setup_commands, ())
+		self.assertIsNone(config.lightning.machine_for("me/ts"))
+
+	def test_unknown_keys_are_errors(self):
+		for raw in (
+			{"bash_history_file": "x"},
+			{"Colab": {"host": "colab"}},
+			{"lightning": {"machine_default": "T4"}},
+			{"colab": {"host": "colab"}},
+			{"lightning": {"teamspaces": [{"name": "me/ts", "cloud": "AWS"}]}},
+		):
+			with self.subTest(raw=raw), self.assertRaisesRegex(ConfigError, "Unknown key"):
+				parse_config(raw)
+
+	def test_wrong_types(self):
+		for raw in (
+			{"env": "GH_TOKEN"},
+			{"bash_history": [1]},
+			{"vscode_extensions": "ms-python.python"},
+			{"vscode_settings": ["a"]},
+			{"colab": {"high_mem": "yes"}},
+			{"lightning": []},
+		):
+			with self.subTest(raw=raw), self.assertRaises(ConfigError):
+				parse_config(raw)
 
 	def test_teamspace_needs_owner(self):
 		with self.assertRaises(ConfigError):
@@ -52,21 +104,25 @@ class ParseConfigTests(unittest.TestCase):
 		with self.assertRaises(ConfigError):
 			parse_config({"colab": {"gpu": "T4", "tpu": "v5e1"}})
 
-	def test_relative_paths_start_at_dot_config(self):
-		with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
-			config = parse_config({"bash_history_file": "history.txt"})
-			self.assertEqual(config.bash_history_file, Path(home) / ".config" / "history.txt")
-
-	def test_missing_file_gives_defaults(self):
+	def test_missing_file_sets_nothing(self):
 		with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
 			self.assertEqual(load_config(), Config())
 
+	def _write(self, home: str, text: str) -> None:
+		path = config_module.config_path()
+		path.parent.mkdir(parents=True)
+		path.write_text(text, encoding="utf-8")
+
 	def test_invalid_yaml(self):
 		with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
-			path = config_module.config_path()
-			path.parent.mkdir(parents=True)
-			path.write_text("a: [", encoding="utf-8")
+			self._write(home, "a: [")
 			with self.assertRaises(ConfigError):
+				load_config()
+
+	def test_errors_name_the_file(self):
+		with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
+			self._write(home, "typo: 1\n")
+			with self.assertRaisesRegex(ConfigError, "take_me_cloud_config.yaml: Unknown key 'typo'"):
 				load_config()
 
 
@@ -88,34 +144,6 @@ class RepoUrlTests(unittest.TestCase):
 	def test_rejects_shell_characters(self):
 		with self.assertRaises(ConfigError):
 			Config().repo_url('me/"$(rm -rf ~)"')
-
-
-class BashHistoryTests(unittest.TestCase):
-	def test_packaged_history_skips_comments(self):
-		commands = Config().bash_history_commands()
-		self.assertTrue(commands)
-		self.assertFalse(any(line.startswith("#") or not line.strip() for line in commands))
-
-	def test_inline_history_wins_over_file(self):
-		config = parse_config({"bash_history": ["ls", "", "git status"], "bash_history_file": "/nonexistent"})
-		self.assertEqual(config.bash_history_commands(), ["ls", "git status"])
-
-	def test_missing_history_file(self):
-		with self.assertRaises(ConfigError):
-			Config(bash_history_file=Path("/nonexistent/history")).bash_history_commands()
-
-
-class VscodeSettingsTests(unittest.TestCase):
-	def test_inline_settings_win_over_file(self):
-		config = parse_config({"vscode_settings": {"editor.tabSize": 2}, "vscode_settings_json": "/nonexistent.json"})
-		self.assertEqual(json.loads(config.vscode_settings()), {"editor.tabSize": 2})
-
-	def test_default_is_packaged_file(self):
-		self.assertIn("python.testing", Config().vscode_settings())
-
-	def test_inline_settings_must_be_a_mapping(self):
-		with self.assertRaises(ConfigError):
-			parse_config({"vscode_settings": ["a"]})
 
 
 if __name__ == "__main__":

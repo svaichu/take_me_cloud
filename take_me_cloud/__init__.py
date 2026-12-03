@@ -1,1 +1,1 @@
-"""take-me-cloud: Lightning AI studios and Google Colab runtimes from one CLI."""
+"""take-me-cloud: Google Colab runtimes, and Lightning AI studios, from one CLI."""

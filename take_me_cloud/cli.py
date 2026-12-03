@@ -1,4 +1,4 @@
-"""take-me-cloud: one CLI for Lightning AI studios and Google Colab runtimes."""
+"""take-me-cloud: one CLI for Google Colab runtimes, and Lightning AI studios."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def _add_setup_options(parser: argparse.ArgumentParser, *, creating: bool) -> No
 	parser.add_argument(
 		"--clone",
 		metavar="REPO",
-		help="clone OWNER/NAME (or NAME under github_user) and add .vscode/settings.json",
+		help="clone OWNER/NAME (or NAME under github_user), with your VS Code settings and extensions in its .vscode/",
 	)
 	if creating:
 		parser.add_argument("--replace", action="store_true", help="delete an existing machine with this name first")
@@ -28,7 +28,7 @@ def _add_setup_options(parser: argparse.ArgumentParser, *, creating: bool) -> No
 			"--no-setup",
 			dest="setup",
 			action="store_false",
-			help="skip bash history, tokens, setup commands and the clone",
+			help="skip the setup (bash history, tokens, clone, setup commands, extensions)",
 		)
 
 
@@ -60,7 +60,7 @@ def _lightning_parser(providers: argparse._SubParsersAction) -> None:
 	ssh_sync.add_argument("--all", action="store_true", help="include studios created by other members")
 
 	create = studio_command("create", "create a studio, start it and set it up")
-	create.add_argument("-m", "--machine", help="machine to start on, e.g. CPU, T4, L4, A100 (default from config)")
+	create.add_argument("-m", "--machine", help="machine to start on, e.g. CPU, T4, L4, A100 (else from the config file)")
 	create.add_argument("--cloud", help="cloud provider or cloud account, e.g. AWS, GCP")
 	create.add_argument("--interruptible", action="store_true", default=None, help="use an interruptible machine")
 	create.add_argument("--no-ssh", dest="ssh", action="store_false", help="do not add the studio to ~/.ssh/config")
@@ -71,7 +71,7 @@ def _lightning_parser(providers: argparse._SubParsersAction) -> None:
 		help="(re)create a studio named after a repository and clone it",
 		description="Same as: create NAME --replace --clone REPO, where NAME is the repository name.",
 	)
-	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, or NAME under github_user from the config")
+	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, a URL, or just NAME to use github_user from the config")
 	go.add_argument("-t", "--teamspace", metavar="OWNER/TEAMSPACE")
 	go.add_argument("-m", "--machine")
 	go.add_argument("--cloud")
@@ -81,7 +81,7 @@ def _lightning_parser(providers: argparse._SubParsersAction) -> None:
 	_add_setup_options(setup, creating=False)
 
 	start = studio_command("start", "start a stopped studio")
-	start.add_argument("-m", "--machine", help="machine to start on (default from config)")
+	start.add_argument("-m", "--machine", help="machine to start on (else from the config file)")
 	start.add_argument("--interruptible", action="store_true", default=None)
 
 	studio_command("stop", "stop a running studio")
@@ -105,7 +105,7 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 
 	def accelerator_options(parser: argparse.ArgumentParser) -> None:
 		group = parser.add_mutually_exclusive_group()
-		group.add_argument("--gpu", help="T4, L4, G4, H100 or A100 (default from config, else CPU)")
+		group.add_argument("--gpu", help="T4, L4, G4, H100 or A100 (else colab.gpu from the config file, else CPU)")
 		group.add_argument("--tpu", help="V5E1 or V6E1")
 		parser.add_argument("--high-mem", action="store_true", default=None, help="high-RAM machine (Colab Pro)")
 
@@ -121,7 +121,7 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 		help="(re)create a session named after a repository and clone it",
 		description="Same as: create NAME --replace --clone REPO, where NAME is the repository name.",
 	)
-	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, or NAME under github_user from the config")
+	go.add_argument("repo", metavar="REPO", help="OWNER/NAME, a URL, or just NAME to use github_user from the config")
 	accelerator_options(go)
 
 	setup = commands.add_parser("setup", help="run the setup again on a session")
@@ -141,12 +141,12 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 def build_parser() -> argparse.ArgumentParser:
 	parser = argparse.ArgumentParser(
 		prog="take-me-cloud",
-		description="Create, set up and reach cloud machines on Lightning AI and Google Colab.",
+		description="Create, set up and reach Google Colab runtimes (and Lightning AI studios) from your terminal.",
 	)
 	parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {get_version()}")
 	providers = parser.add_subparsers(dest="provider", metavar="PROVIDER", required=True)
-	_lightning_parser(providers)
 	_colab_parser(providers)
+	_lightning_parser(providers)
 	return parser
 
 

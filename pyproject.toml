@@ -1,7 +1,7 @@
 [project]
 name = "take-me-cloud"
 version = "0.3.0"
-description = "Create, set up and reach cloud machines on Lightning AI and Google Colab"
+description = "Create, set up and reach Google Colab runtimes (and Lightning AI studios) from your terminal"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -19,6 +19,3 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["take_me_cloud"]
-
-[tool.setuptools.package-data]
-take_me_cloud = ["bash_history", "vscode_settings.json"]

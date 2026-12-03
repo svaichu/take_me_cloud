@@ -150,6 +150,7 @@ class CreateTests(HomeMixin, unittest.TestCase):
 		created.name, created.id = "box", "new-id"
 		created.run_with_exit_code.return_value = ("ok", 0)
 		mock.patch.object(lightning, "_ensure_ssh_key").start()
+		mock.patch("take_me_cloud.bootstrap.local_vscode_commit", return_value=None).start()
 
 	def test_create_starts_sets_up_and_adds_ssh_host(self):
 		with mock.patch.object(lightning, "list_studios", return_value=[]):
@@ -179,6 +180,27 @@ class CreateTests(HomeMixin, unittest.TestCase):
 		self.studio_cls.return_value.start.assert_called_once_with("L4", interruptible=None)
 		self.studio_cls.return_value.run_with_exit_code.assert_not_called()
 
+	def test_no_machine_is_an_error_before_any_change(self):
+		config = Config(lightning=LightningConfig(teamspaces=(LightningTeamspace("me/ts"),)))
+		existing = mock.Mock()
+		with (
+			mock.patch.object(lightning, "list_studios", return_value=[studio("box")]),
+			mock.patch.object(lightning, "_open", return_value=existing),
+			self.assertRaisesRegex(ValueError, "No machine"),
+		):
+			lightning.create(config, "box", replace=True, setup=False)
+		existing.delete.assert_not_called()
+		self.studio_cls.assert_not_called()
+
+	def test_start_without_machine_is_an_error(self):
+		with (
+			mock.patch.object(lightning, "_find", return_value=studio("box")),
+			mock.patch.object(lightning, "_open") as opened,
+			self.assertRaisesRegex(ValueError, "No machine"),
+		):
+			lightning.start(Config(), "box")
+		opened.return_value.start.assert_not_called()
+
 	def test_failed_setup_is_an_error(self):
 		self.studio_cls.return_value.run_with_exit_code.return_value = ("boom", 1)
 		with (
@@ -186,6 +208,14 @@ class CreateTests(HomeMixin, unittest.TestCase):
 			self.assertRaisesRegex(RuntimeError, "exit code 1"),
 		):
 			lightning.create(self.config, "box")
+
+	def test_studio_gets_the_shared_vscode_extensions(self):
+		config = Config(vscode_extensions=("ms-python.python",), lightning=self.config.lightning)
+		with mock.patch.object(lightning, "list_studios", return_value=[]):
+			lightning.create(config, "box")
+		command = self.studio_cls.return_value.run_with_exit_code.call_args.args[0]
+		self.assertIn("--install-extension", command)
+		self.assertIn("ms-python.python", command)
 
 	def test_tokens_go_to_studio_env(self):
 		config = Config(env=("TMC_TEST_TOKEN",), setup_commands=(), lightning=self.config.lightning)

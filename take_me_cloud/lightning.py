@@ -237,6 +237,18 @@ def _pick_teamspace(config: Config, teamspace: str | None) -> str:
 	return choose("Teamspace", options, "--teamspace")
 
 
+def _machine(config: Config, teamspace: str, machine: str | None) -> str:
+	"""--machine, else the teamspace's machine, else `lightning.machine`; never a built-in default."""
+
+	machine = machine or config.lightning.machine_for(teamspace)
+	if not machine:
+		raise ValueError(
+			f"No machine for teamspace {teamspace}. Pass --machine, or set 'machine' under 'lightning' "
+			"(or for this teamspace under 'lightning.teamspaces') in the config file."
+		)
+	return machine
+
+
 def _run_setup(studio: Studio, plan: bootstrap.SetupPlan) -> None:
 	info(f"Setting up {studio.name}...")
 	script = bootstrap.build_script(plan)
@@ -254,7 +266,7 @@ def _plan(config: Config, repo: str | None) -> bootstrap.SetupPlan:
 		workdir=STUDIO_WORKDIR,
 		repo=repo,
 		persist_env_in_bashrc=False,
-		vscode_extensions=config.lightning.vscode_extensions,
+		vscode_extensions=config.vscode_extensions_for("lightning"),
 	)
 
 
@@ -277,7 +289,7 @@ def create(
 
 	plan = _plan(config, repo) if setup else None
 	teamspace = _pick_teamspace(config, teamspace)
-	machine = machine or config.lightning.machine_for(teamspace)
+	machine = _machine(config, teamspace, machine)
 	cloud = cloud or config.lightning.cloud
 
 	for existing in [studio for studio in list_studios() if studio.name == name]:
@@ -322,7 +334,7 @@ def start(
 
 	found = _find(name, teamspace)
 	Studio.show_progress = True
-	_open(found).start(machine or config.lightning.machine_for(found.teamspace), interruptible=interruptible)
+	_open(found).start(_machine(config, found.teamspace, machine), interruptible=interruptible)
 	info(f"Studio '{name}' is running. Connect with: ssh {name}")
 
 

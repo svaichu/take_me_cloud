@@ -1,8 +1,9 @@
 """The bash script that prepares a new machine, shared by every provider.
 
-It seeds the bash history, exports tokens, optionally clones a repository with
-VS Code settings, runs the configured setup commands and installs VS Code
-extensions where a VS Code server is present.
+It seeds the bash history, exports tokens, optionally clones a repository (with
+`vscode_settings` as its .vscode/settings.json), runs the configured setup
+commands and installs the VS Code extensions for VS Code Remote-SSH.
+Every step comes from the config file; a step with nothing configured is left out.
 """
 
 from __future__ import annotations
@@ -10,7 +11,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 import os
+import re
 import shlex
+import shutil
+import subprocess
 import sys
 
 from take_me_cloud.config import Config
@@ -37,6 +41,24 @@ class SetupPlan:
 	vscode_settings: str | None = None
 	setup_commands: tuple[str, ...] = ()
 	vscode_extensions: tuple[str, ...] = ()
+	# Commit of the local VS Code, so the extensions match it; None means the latest stable release.
+	vscode_commit: str | None = None
+
+
+def local_vscode_commit() -> str | None:
+	"""The commit of the VS Code installed on this computer (`code --version`, second line), if any."""
+
+	code = shutil.which("code")
+	if code is None:
+		return None
+	try:
+		lines = subprocess.run(
+			[code, "--version"], capture_output=True, text=True, timeout=30, check=False
+		).stdout.splitlines()
+	except (OSError, subprocess.SubprocessError):
+		return None
+	commit = lines[1].strip() if len(lines) > 1 else ""
+	return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else None
 
 
 def local_env(names: Iterable[str]) -> dict[str, str]:
@@ -60,23 +82,25 @@ def make_plan(
 	persist_env_in_bashrc: bool,
 	vscode_extensions: Iterable[str] = (),
 ) -> SetupPlan:
-	"""Read every local input up front, so a bad path fails before any machine changes."""
+	"""Read every local input up front, so a bad value fails before any machine changes."""
 
 	cloned = None
 	settings = None
 	if repo:
 		url, directory = config.repo_url(repo)
 		cloned = Repo(url=url, directory=directory)
-		settings = config.vscode_settings()
+		settings = config.vscode_settings_text()
+	vscode_extensions = tuple(vscode_extensions)
 	return SetupPlan(
 		workdir=workdir,
-		history=tuple(config.bash_history_commands()),
+		history=config.bash_history,
 		env=local_env(config.env),
 		persist_env_in_bashrc=persist_env_in_bashrc,
 		repo=cloned,
 		vscode_settings=settings,
 		setup_commands=config.setup_commands,
-		vscode_extensions=tuple(vscode_extensions),
+		vscode_extensions=vscode_extensions,
+		vscode_commit=local_vscode_commit() if vscode_extensions else None,
 	)
 
 
@@ -153,22 +177,58 @@ def repo_lines(repo: Repo, workdir: str, vscode_settings: str | None) -> list[st
 	return lines
 
 
-def vscode_extension_lines(extensions: Iterable[str]) -> list[str]:
+# Where VS Code Remote-SSH's server keeps extensions; every server version reads them from here.
+VSCODE_EXTENSIONS_DIR = "$HOME/.vscode-server/extensions"
+
+
+def vscode_server_url(commit: str | None) -> str:
+	"""Download URL of the VS Code server; `$vscode_arch` (x64 or arm64) is filled in on the machine."""
+
+	release = f"commit:{commit}" if commit else "latest"
+	return f"https://update.code.visualstudio.com/{release}/server-linux-$vscode_arch/stable"
+
+
+def vscode_extension_lines(extensions: Iterable[str], commit: str | None = None) -> list[str]:
+	"""Install the extensions into ~/.vscode-server/extensions, so Remote-SSH finds them on connect.
+
+	VS Code only installs a workspace's recommended extensions after asking, so they are
+	installed here instead: with a VS Code server downloaded for the purpose (matching the
+	local VS Code when `commit` is known), which is deleted afterwards. The download is skipped
+	when every extension is already installed. A failure warns and never stops the setup.
+	"""
+
 	extensions = list(extensions)
 	if not extensions:
 		return []
 	names = " ".join(shlex.quote(extension) for extension in extensions)
 	return [
-		"vscode_cli=''",
-		"for candidate in code-server code; do",
-		'  if command -v "$candidate" >/dev/null 2>&1; then vscode_cli="$candidate"; break; fi',
+		f'vscode_extensions_dir="{VSCODE_EXTENSIONS_DIR}"',
+		"vscode_missing=''",
+		f"for extension in {names}; do",
+		'  id="$(printf %s "$extension" | tr "[:upper:]" "[:lower:]")"',
+		'  if ! compgen -G "$vscode_extensions_dir/$id-[0-9]*" >/dev/null; then vscode_missing="$vscode_missing $extension"; fi',
 		"done",
-		'if [ -n "$vscode_cli" ]; then',
-		f"  for extension in {names}; do",
-		'    "$vscode_cli" --install-extension "$extension" || echo "Could not install $extension." >&2',
-		"  done",
+		'case "$(uname -m)" in',
+		"  x86_64|amd64) vscode_arch=x64 ;;",
+		"  aarch64|arm64) vscode_arch=arm64 ;;",
+		"  *) vscode_arch='' ;;",
+		"esac",
+		'if [ -z "$vscode_missing" ]; then',
+		"  echo 'VS Code extensions are already installed.'",
+		'elif [ -z "$vscode_arch" ]; then',
+		'  echo "No VS Code server for $(uname -m); skipping VS Code extensions." >&2',
 		"else",
-		"  echo 'No VS Code server found; skipping extensions. They install when you first connect.' >&2",
+		"  echo 'Installing VS Code extensions...'",
+		'  vscode_server="$(mktemp -d)"',
+		f'  if curl -fsSL "{vscode_server_url(commit)}" | tar -xz -C "$vscode_server" --strip-components 1; then',
+		"    for extension in $vscode_missing; do",
+		'      "$vscode_server/bin/code-server" --extensions-dir "$vscode_extensions_dir" --install-extension "$extension" \\',
+		'        || echo "Could not install VS Code extension $extension." >&2',
+		"    done",
+		"  else",
+		"    echo 'Could not download the VS Code server; skipping VS Code extensions.' >&2",
+		"  fi",
+		'  rm -rf "$vscode_server"',
 		"fi",
 	]
 
@@ -186,7 +246,7 @@ def build_script(plan: SetupPlan) -> str:
 		body += repo_lines(plan.repo, workdir, plan.vscode_settings)
 	for command in plan.setup_commands:
 		body += [f"echo {shlex.quote(f'+ {command}')}", command]
-	body += vscode_extension_lines(plan.vscode_extensions)
+	body += vscode_extension_lines(plan.vscode_extensions, plan.vscode_commit)
 
 	# The function wrapper makes bash read the whole script before running it,
 	# so no installer can consume the rest of it from stdin.

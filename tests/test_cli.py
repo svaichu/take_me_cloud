@@ -86,6 +86,21 @@ class DispatchTests(unittest.TestCase):
 		self.assertEqual(kwargs["gpu"], "T4")
 		self.assertTrue(kwargs["replace"])
 
+	def test_colab_go_takes_the_owner_from_github_user(self):
+		with mock.patch("take_me_cloud.colab.create") as create:
+			code, _, _ = run(["colab", "go", "proj"])
+		self.assertEqual(code, 0)
+		args, kwargs = create.call_args
+		self.assertEqual(args[1], "proj")
+		self.assertEqual(kwargs["repo"], "proj")
+		self.assertEqual(args[0].repo_url(kwargs["repo"]), ("https://github.com/me/proj.git", "proj"))
+
+	def test_go_without_owner_or_github_user_is_a_clear_error(self):
+		with mock.patch.object(cli, "load_config", return_value=Config()):
+			code, _, err = run(["colab", "go", "proj"])
+		self.assertEqual(code, 1)
+		self.assertIn("set 'github_user'", err)
+
 	def test_colab_ssh_command(self):
 		with mock.patch("take_me_cloud.colab.ssh", return_value=3) as ssh:
 			code, _, _ = run(["colab", "ssh", "box", "--", "nvidia-smi", "-L"])

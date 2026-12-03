@@ -19,8 +19,8 @@ from take_me_cloud.config import Config
 from take_me_cloud.ui import info
 
 
-# Colab's working directory; repositories are cloned here.
-COLAB_WORKDIR = "/content"
+# Repositories are cloned into the runtime's home directory, as on Lightning.
+COLAB_WORKDIR = "$HOME"
 GPUS = ("T4", "L4", "G4", "H100", "A100")
 TPUS = ("V5E1", "V6E1")
 SESSIONS_FILE = Path.home() / ".config" / "colab-cli" / "sessions.json"
@@ -83,7 +83,13 @@ def list_sessions() -> None:
 
 def _plan(config: Config, repo: str | None) -> bootstrap.SetupPlan:
 	# A runtime has no environment API, so tokens are exported from ~/.bashrc.
-	return bootstrap.make_plan(config, workdir=COLAB_WORKDIR, repo=repo, persist_env_in_bashrc=True)
+	return bootstrap.make_plan(
+		config,
+		workdir=COLAB_WORKDIR,
+		repo=repo,
+		persist_env_in_bashrc=True,
+		vscode_extensions=config.vscode_extensions_for("colab"),
+	)
 
 
 def _run_setup(name: str, plan: bootstrap.SetupPlan) -> None:

@@ -1,126 +1,188 @@
-"""Google Colab VM helpers for take-me-cloud."""
+"""Google Colab runtimes through Google's official Colab CLI (`colab`, package google-colab-cli).
+
+The `colab` command signs in with your Google account on first use and keeps
+its sessions in ~/.config/colab-cli/sessions.json. Commands run on a runtime
+over `colab ssh`, which needs ~/.ssh/id_ed25519 or ~/.ssh/id_ecdsa.
+
+SSH access to a session is up to your own ~/.ssh/config. `--vscode` connects
+to the host `colab-NAME`, which you set up once with a `Host colab-*` entry whose
+ProxyCommand is `colab ssh --proxy-mode -s NAME` (see docs/colab.md).
+"""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
-import os
-import re
-import shlex
+from collections.abc import Sequence
+import json
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
-from take_me_cloud.history import (
-	build_bash_history_script,
-	config_path,
-	load_bash_history_commands,
-	read_config,
-	string_list,
-)
+from take_me_cloud import bootstrap
+from take_me_cloud.config import Config
+from take_me_cloud.ui import info
 
 
-@dataclass(frozen=True, slots=True)
-class ColabConfig:
-	"""The 'Colab' section of the user's config file."""
-
-	host: str | None
-	env_vars: list[str]
-	commands: list[str]
-
-
-def load_colab_config() -> ColabConfig:
-	"""Read the 'Colab' section. Missing keys are left empty."""
-
-	section = read_config().get("Colab") or {}
-	if not isinstance(section, dict):
-		raise ValueError(f"'Colab' in {config_path()} must be a mapping.")
-
-	host = section.get("host")
-	if host is not None and not isinstance(host, str):
-		raise ValueError(f"'Colab.host' in {config_path()} must be a string.")
-
-	env_vars = string_list(section.get("env"), "Colab.env")
-	# The names end up in shell and sed expressions on the VM.
-	invalid = [name for name in env_vars if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)]
-	if invalid:
-		raise ValueError(
-			f"'Colab.env' in {config_path()} must list variable names only, "
-			f"{len(invalid)} entries are not valid names."
-		)
-
-	return ColabConfig(host, env_vars, string_list(section.get("commands"), "Colab.commands"))
+# Repositories are cloned into the runtime's home directory, as on Lightning.
+COLAB_WORKDIR = "$HOME"
+GPUS = ("T4", "L4", "G4", "H100", "A100")
+TPUS = ("V5E1", "V6E1")
+SESSIONS_FILE = Path.home() / ".config" / "colab-cli" / "sessions.json"
+# The ~/.ssh/config host `--vscode` connects to for session NAME.
+SSH_HOST_PREFIX = "colab-"
 
 
-def build_env_script(env: Mapping[str, str]) -> list[str]:
-	"""Build shell lines that export the variables from the remote ~/.bashrc."""
+def colab_bin() -> str:
+	"""The `colab` installed next to this interpreter (uv tool installs), else the one on PATH."""
 
-	if not env:
-		return []
-
-	lines = [
-		'touch "$HOME/.bashrc"',
-		'chmod 600 "$HOME/.bashrc"',
-		'if [ -n "$(tail -c 1 "$HOME/.bashrc")" ]; then echo >> "$HOME/.bashrc"; fi',
-	]
-	for name, value in env.items():
-		export_line = f"export {name}={shlex.quote(value)}"
-		lines.append(f'sed -i \'/^export {name}=/d\' "$HOME/.bashrc"')
-		lines.append(f"printf '%s\\n' {shlex.quote(export_line)} >> \"$HOME/.bashrc\"")
-	return lines
+	beside = Path(sys.executable).with_name("colab")
+	if beside.exists():
+		return str(beside)
+	found = shutil.which("colab")
+	if found is None:
+		raise RuntimeError("The Colab CLI is not installed. Run: uv tool install google-colab-cli")
+	return found
 
 
-def build_colab_setup_script(
-	history_commands: list[str], env: Mapping[str, str], commands: list[str]
-) -> str:
-	"""Build the bash script that sets up a running Colab VM."""
+def run_colab(args: Sequence[str], *, input: str | None = None) -> int:
+	"""Run `colab ARGS` attached to this terminal and return its exit code."""
 
-	# The function wrapper makes bash read the whole script before running it,
-	# so no command can consume the rest of it from stdin.
-	return "\n".join(
-		[
-			"main() {",
-			"set -eo pipefail",
-			*build_env_script(env),
-			build_bash_history_script(history_commands),
-			*commands,
-			"}",
-			"main </dev/null",
-			"",
-		]
+	return subprocess.run([colab_bin(), *args], input=input, text=True).returncode
+
+
+def _check(args: Sequence[str], what: str, *, input: str | None = None) -> None:
+	code = run_colab(args, input=input)
+	if code != 0:
+		raise RuntimeError(f"{what} failed (colab exited with {code}).")
+
+
+def local_session_names() -> set[str]:
+	"""Sessions the Colab CLI knows by name on this computer."""
+
+	try:
+		data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+	except (OSError, ValueError):
+		return set()
+	return set(data) if isinstance(data, dict) else set()
+
+
+def accelerator_args(gpu: str | None, tpu: str | None, high_mem: bool) -> list[str]:
+	if gpu and tpu:
+		raise ValueError("Pass only one of --gpu and --tpu.")
+	if gpu and gpu.upper() not in GPUS:
+		raise ValueError(f"Unsupported GPU '{gpu}'. Choose from {', '.join(GPUS)}.")
+	if tpu and tpu.upper() not in TPUS:
+		raise ValueError(f"Unsupported TPU '{tpu}'. Choose from {', '.join(TPUS)}.")
+	args = []
+	if gpu:
+		args += ["--gpu", gpu.upper()]
+	if tpu:
+		args += ["--tpu", tpu.lower()]
+	if high_mem:
+		args.append("--high-mem")
+	return args
+
+
+def list_sessions() -> None:
+	_check(["sessions"], "Listing Colab sessions")
+
+
+def _plan(config: Config, repo: str | None) -> bootstrap.SetupPlan:
+	# A runtime has no environment API, so tokens are exported from ~/.bashrc.
+	return bootstrap.make_plan(
+		config,
+		workdir=COLAB_WORKDIR,
+		repo=repo,
+		persist_env_in_bashrc=True,
+		vscode_extensions=config.vscode_extensions_for("colab"),
 	)
 
 
-def setup_colab(host: str | None = None) -> None:
-	"""Set up a running Colab VM over SSH as described in the config file.
+def _run_setup(name: str, plan: bootstrap.SetupPlan) -> None:
+	info(f"Setting up Colab session '{name}'...")
+	_check(["ssh", "-s", name, "--", "bash", "-s"], f"Setup on Colab session '{name}'", input=bootstrap.build_script(plan))
 
-	Exports the 'Colab.env' variables, seeds the bash history, and runs 'Colab.commands'.
-	"""
 
-	config = load_colab_config()
-	host = host or config.host
-	if not host:
-		raise ValueError(
-			f"No Colab host. Pass one with --colab HOST or set 'Colab.host' in {config_path()}."
-		)
+# --- VS Code -----------------------------------------------------------------------
 
-	env = {name: os.environ[name] for name in config.env_vars if os.environ.get(name)}
-	for name in config.env_vars:
-		if name not in env:
-			print(f"take-me-cloud: {name} is not set locally, skipping it.", file=sys.stderr)
 
-	history_commands = load_bash_history_commands()
-	for key, values in [
-		("bash_history", history_commands),
-		("Colab.env", config.env_vars),
-		("Colab.commands", config.commands),
-	]:
-		if not values:
-			print(f"take-me-cloud: no '{key}' entries in the config file.", file=sys.stderr)
+def ssh_host(name: str) -> str:
+	"""The SSH host of a session, checked to go through the Colab CLI's proxy in ~/.ssh/config."""
 
-	script = build_colab_setup_script(history_commands, env, config.commands)
-	result = subprocess.run(["ssh", "--", host, "bash", "-s"], input=script, text=True)
-	if result.returncode != 0:
+	host = SSH_HOST_PREFIX + name
+	try:
+		resolved = subprocess.run(["ssh", "-G", host], capture_output=True, text=True, timeout=30)
+	except (OSError, subprocess.SubprocessError) as exc:
+		raise RuntimeError(f"Could not run `ssh -G {host}`: {exc}") from exc
+	proxy = next(
+		(line.split(maxsplit=1)[1] for line in resolved.stdout.splitlines() if line.lower().startswith("proxycommand ")),
+		"",
+	)
+	if resolved.returncode != 0 or "--proxy-mode" not in proxy:
 		raise RuntimeError(
-			f"Setup on '{host}' failed with exit code {result.returncode}. "
-			f"Check that the Colab VM is running and 'ssh {host}' works."
+			f"--vscode connects to the SSH host {host}, but ~/.ssh/config doesn't send it through the Colab CLI. "
+			"Add a `Host colab-*` entry with `ProxyCommand sh -c 'colab ssh --proxy-mode -s \"${1#colab-}\"' _ %n` "
+			"(see docs/colab.md)."
 		)
+	return host
+
+
+def remote_home(name: str) -> str:
+	"""The runtime's home folder, where repositories are cloned."""
+
+	result = subprocess.run(
+		[colab_bin(), "ssh", "-s", name, "--", 'printf "%s\\n" "$HOME"'], capture_output=True, text=True, timeout=300
+	)
+	lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("/")]
+	if result.returncode != 0 or not lines:
+		raise RuntimeError(f"Could not read the home folder of Colab session '{name}'.")
+	return lines[-1]
+
+
+def create(
+	config: Config,
+	name: str,
+	*,
+	gpu: str | None = None,
+	tpu: str | None = None,
+	high_mem: bool | None = None,
+	replace: bool = False,
+	repo: str | None = None,
+	setup: bool = True,
+	vscode: bool = False,
+) -> None:
+	"""Allocate a runtime, then set it up; with `vscode`, open it (or its repository) in VS Code."""
+
+	code = None
+	if vscode:
+		from take_me_cloud import vscode as vscode_module
+
+		code = vscode_module.local_code()
+		host = ssh_host(name)
+	if not gpu and not tpu:
+		gpu, tpu = config.colab.gpu, config.colab.tpu
+	args = accelerator_args(gpu, tpu, config.colab.high_mem if high_mem is None else high_mem)
+	plan = _plan(config, repo) if setup else None
+
+	if name in local_session_names():
+		if not replace:
+			raise ValueError(f"Colab session '{name}' already exists. Pass --replace to recreate it.")
+		_check(["stop", "-s", name], f"Stopping Colab session '{name}'")
+
+	_check(["new", "-s", name, *args], f"Creating Colab session '{name}'")
+	if plan is not None:
+		_run_setup(name, plan)
+	if code is not None:
+		from take_me_cloud import vscode as vscode_module
+
+		home = remote_home(name)
+		folder = f"{home.rstrip('/')}/{config.repo_url(repo)[1]}" if repo else home
+		vscode_module.open_remote_folder(code, host, folder)
+
+
+def setup(config: Config, name: str, *, repo: str | None = None) -> None:
+	_run_setup(name, _plan(config, repo))
+
+
+def stop(name: str | None, *, all_sessions: bool = False) -> None:
+	_check(["stop", "--all"] if all_sessions else ["stop", "-s", name or ""], "Stopping Colab session")

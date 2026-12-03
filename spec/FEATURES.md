@@ -15,6 +15,10 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 2. Errors are one line, prefixed `take-me-cloud:`, with exit code 1 (130 on Ctrl+C).
 
+3. `init [--force]`: write a commented template config file (valid for the parser, with a few starter values switched on) to `~/.config/take_me_cloud_config.yaml`. Never overwrite an existing file without `--force`. Without a config file, `create`, `go` and `setup` print a hint to run `init`.
+
+4. `completion [--install]`: print the bash completion script (argcomplete), or write it to bash-completion's user folder (`$BASH_COMPLETION_USER_DIR/completions`, else `${XDG_DATA_HOME:-~/.local/share}/bash-completion/completions/take-me-cloud`). It completes commands and options (options only once `-` is typed), Colab session names (from the Colab CLI's session store), `--gpu`/`--tpu` values and configured teamspaces. Completion must not import lightning_sdk.
+
 ## Configuration
 
 1. Read from `~/.config/take_me_cloud_config.yaml`.
@@ -36,6 +40,8 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 2. `go REPO` = `create NAME --replace --clone REPO`, where NAME is the repository name.
 
+3. `go --vscode` (both platforms): after `go`, open the cloned repository in a new local VS Code window over Remote-SSH (`code --new-window --folder-uri vscode-remote://ssh-remote+HOST/PATH`), with PATH from the machine's `$HOME`. The local `code` command and the Remote - SSH extension (`ms-vscode-remote.remote-ssh`) are checked before any machine is created or replaced.
+
 ## Google Colab
 
 1. Wrap the `colab` command installed with this package (next to the interpreter, else on PATH). Its own Google sign-in and session store are used. No custom login code.
@@ -44,7 +50,9 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 3. `create NAME [--gpu T4|L4|G4|H100|A100 | --tpu V5E1|V6E1] [--high-mem] [--clone REPO] [--replace] [--no-setup]`: accelerator from the flags, else `colab.gpu`/`colab.tpu`/`colab.high_mem`, else a CPU runtime. An existing local session with that name is an error unless `--replace`, which stops it first. Allocate with `colab new`, then run the setup over `colab ssh -s NAME -- bash -s`.
 
-4. `go REPO [--gpu|--tpu] [--high-mem]`, `setup NAME [--clone REPO]`, `stop NAME | --all`, `ssh NAME [-- CMD ...]` (exits with the command's status).
+4. `go REPO [--gpu|--tpu] [--high-mem] [--vscode]`, `setup NAME [--clone REPO]`, `stop NAME | --all`.
+
+5. SSH access to Colab is the user's own `~/.ssh/config` (a `Host colab-*` entry with `ProxyCommand colab ssh --proxy-mode -s NAME`, and `Host colab`); take-me-cloud has no `ssh` command for Colab and never edits `~/.ssh/config` for it. `go --vscode` connects to the host `colab-NAME`, and before creating anything checks with `ssh -G colab-NAME` that its ProxyCommand runs `--proxy-mode`, else an error that points to the entry in docs/colab.md.
 
 ## Lightning AI
 
@@ -54,6 +62,8 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 3. `create NAME`: teamspace from `--teamspace`, else chosen from `lightning.teamspaces`, else from all accessible teamspaces (no prompt when there is one). Machine from `--machine`, else the teamspace's `machine`, else `lightning.machine`; with none, an error before anything is created or deleted (never the SDK's default machine). Cloud from `--cloud` or `lightning.cloud`. An existing studio with that name in any teamspace is an error unless `--replace`, which deletes it first. Start with the SDK's own progress bar, run the setup, then add the host to `~/.ssh/config` (`--no-ssh` skips it).
 
-4. `setup NAME`, `start NAME [-m]` (machine chosen as in `create`), `stop NAME`, `switch NAME -m MACHINE`, `delete NAME [-y]` (also removes the SSH host). `-t/--teamspace` picks the studio when the name is in several teamspaces.
+4. `go` takes `--vscode` (see Setup of a machine, item 3), through the studio's own SSH host, so not with `--no-ssh`.
 
-5. `ssh-sync [--all]`: make the Lightning hosts in `~/.ssh/config` exactly the studios from `list`. Use the SDK's standard: the `~/.ssh/lightning_ed25519` key (created and registered as `lightning` does) and its Host entry format. Never change a non-Lightning host (a Host block whose HostName is not `ssh.lightning.ai`). Remove hosts whose studio is gone. Studio names are host names, so refuse duplicates across teamspaces before writing anything. Write atomically, keeping `config.bak`.
+5. `setup NAME`, `start NAME [-m]` (machine chosen as in `create`), `stop NAME`, `switch NAME -m MACHINE`, `delete NAME [-y]` (also removes the SSH host). `-t/--teamspace` picks the studio when the name is in several teamspaces.
+
+6. `ssh-sync [--all]`: make the Lightning hosts in `~/.ssh/config` exactly the studios from `list`. Use the SDK's standard: the `~/.ssh/lightning_ed25519` key (created and registered as `lightning` does) and its Host entry format. Never change a non-Lightning host (a Host block whose HostName is not `ssh.lightning.ai`). Remove hosts whose studio is gone. Studio names are host names, so refuse duplicates across teamspaces before writing anything. Write atomically, keeping `config.bak`.

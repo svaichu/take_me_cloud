@@ -4,9 +4,10 @@ take-me-cloud drives Colab through Google's official [Colab CLI](https://github.
 
 ## Before you start
 
-- **SSH key.** Setup and `colab ssh` connect over SSH, so you need `~/.ssh/id_ed25519` or `~/.ssh/id_ecdsa`. Create one with `ssh-keygen -t ed25519` if you don't have it.
+- **SSH key.** The setup runs over the Colab CLI's SSH connection, so you need `~/.ssh/id_ed25519` or `~/.ssh/id_ecdsa`. Create one with `ssh-keygen -t ed25519` if you don't have it.
+- **SSH access.** take-me-cloud doesn't open shells. You reach a runtime with plain `ssh`, through two entries you add to `~/.ssh/config` once. See [SSH access](#ssh-access).
 - **Sign-in.** The first `take-me-cloud colab` command prints a Google sign-in link and asks for the code it shows you. The Colab CLI keeps the sign-in, so you do this once.
-- **Config file.** Optional, but it is where your setup comes from. See [Configuration](configuration.md).
+- **Config file.** Optional, but it is where your setup comes from. `take-me-cloud init` creates one from a template. See [Configuration](configuration.md).
 
 ## Create a runtime
 
@@ -44,17 +45,71 @@ A bare `NAME` uses `github_user` from your config as the owner. If `github_user`
 
 The repository is cloned into the runtime's home folder, `~/my-project`.
 
-## Get a shell
+| Option | What it does |
+| --- | --- |
+| `--gpu`, `--tpu`, `--high-mem` | As for `create`. |
+| `--vscode` | When the runtime is ready, open the repository in VS Code. See [Open it in VS Code](#open-it-in-vs-code). |
+
+## Open it in VS Code
 
 ```bash
-take-me-cloud colab ssh box                  # interactive shell
-take-me-cloud colab ssh box -- nvidia-smi    # run one command and exit with its status
-take-me-cloud colab ssh box -- bash -lc 'cd ~/my-project && uv run train.py'
+take-me-cloud colab go my-project --gpu T4 --vscode
 ```
 
-The shell starts in Colab's `/content` folder. Your cloned repository is in `~`, so start with `cd ~/my-project`.
+After the usual `go`, this opens `~/my-project` on the runtime in a new VS Code window, connected over Remote-SSH to the host `colab-my-project`:
 
-The tokens from `env` are exported from the runtime's `~/.bashrc`, so they are set in every new shell.
+```
+code --new-window --folder-uri vscode-remote://ssh-remote+colab-my-project/root/my-project
+```
+
+Your `vscode_extensions` are already installed on the runtime by the [setup](setup.md#vs-code), and `vscode_settings` is in the repository.
+
+What you need on your computer, all checked before the runtime is created, so a missing piece costs nothing:
+
+- VS Code's `code` command on PATH.
+- The **Remote - SSH** extension (`code --install-extension ms-vscode-remote.remote-ssh`).
+- The `Host colab-*` entry from [SSH access](#ssh-access), so `colab-NAME` reaches session NAME. take-me-cloud checks it with `ssh -G` and never edits `~/.ssh/config` for Colab.
+
+## SSH access
+
+The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode`). Add these two entries to `~/.ssh/config` once, and every runtime is reachable with plain `ssh`, `scp`, `rsync` and VS Code:
+
+```
+# Session NAME as host colab-NAME, e.g. `ssh colab-my-project`.
+Host colab-*
+    ProxyCommand sh -c 'colab ssh --proxy-mode -s "${1#colab-}"' _ %n
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+    ServerAliveInterval 30
+
+# Your only active session, as `ssh colab`.
+Host colab
+    ProxyCommand colab ssh --proxy-mode
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+    ServerAliveInterval 30
+```
+
+Then:
+
+```bash
+ssh colab-my-project                        # a shell on session my-project
+ssh colab-my-project nvidia-smi             # one command
+ssh colab                                   # your only active session
+```
+
+Your cloned repository is in the home folder, so start with `cd ~/my-project`. The tokens from `env` are exported from the runtime's `~/.bashrc`, so every shell has them.
+
+- `colab` must be on PATH for ssh. With `uv tool install take_me_cloud`, it is in `~/.local/share/uv/tools/take-me-cloud/bin/`: link it into `~/.local/bin`, or use the full path in `ProxyCommand`.
+- Connecting to a session that doesn't exist makes the Colab CLI **create** it, as a new runtime. Mind the session name you type, and close VS Code windows on runtimes you've stopped.
 
 ## Run the setup again
 
@@ -86,10 +141,6 @@ colab drivemount -s box                                  # mount Google Drive
 colab --help                                             # everything else
 ```
 
-### VS Code on Colab
-
-The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode -s NAME`), so VS Code's Remote-SSH extension can open a runtime through an `~/.ssh/config` entry. Run `colab ssh --help` for the details. take-me-cloud already installs your `vscode_extensions` on the runtime, so they are there when VS Code connects. It does not write that `~/.ssh/config` entry for Colab.
-
 ## When something goes wrong
 
 | Message | What to do |
@@ -99,3 +150,5 @@ The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode -s N
 | `GH_TOKEN is not set locally, skipping it.` | Export the variable in your shell before running take-me-cloud. Without `GH_TOKEN`, private repositories can't be cloned. |
 | `Setup on Colab session 'box' failed (colab exited with 1).` | A setup step failed. The output above the message shows which one. Fix it, then run `take-me-cloud colab setup box`. |
 | `The Colab CLI is not installed.` | Reinstall take-me-cloud, or run `uv tool install google-colab-cli`. |
+| `--vscode needs VS Code's Remote - SSH extension.` | Run `code --install-extension ms-vscode-remote.remote-ssh`, then try again. |
+| `--vscode connects to the SSH host colab-box, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab-*` entry from [SSH access](#ssh-access). |

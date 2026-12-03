@@ -47,10 +47,13 @@ ssh box
 ## Go straight to a project
 
 ```bash
-take-me-cloud ln go my-project -m T4    # = create my-project --replace --clone my-project
+take-me-cloud ln go my-project -m T4             # = create my-project --replace --clone my-project
+take-me-cloud ln go my-project -m T4 --vscode    # ...and open it in VS Code
 ```
 
 A bare `NAME` uses `github_user` from your config as the owner.
+
+`--vscode` opens the cloned repository in a new VS Code window over Remote-SSH, through the studio's `~/.ssh/config` host. Like on Colab, it needs VS Code's `code` command and the Remote - SSH extension, and checks for both before anything is created.
 
 ## Manage a studio
 

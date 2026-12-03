@@ -5,8 +5,7 @@
 Colab gives you a powerful machine with nothing of yours on it. take-me-cloud gets you a runtime with your repository cloned, your tokens in place, your tools installed and your shell history ready, in one command:
 
 ```bash
-take-me-cloud colab go my-project --gpu A100
-take-me-cloud colab ssh my-project
+take-me-cloud colab go my-project --gpu A100 --vscode
 ```
 
 You describe the setup once in a YAML file, and every new runtime gets it. The same setup also works on **Lightning AI** studios.
@@ -27,15 +26,13 @@ This also installs Google's official [Colab CLI](https://github.com/googlecolab/
 ls ~/.ssh/id_ed25519 || ssh-keygen -t ed25519
 ```
 
-**2. Write a config file** at `~/.config/take_me_cloud_config.yaml`. Start small:
+**2. Create your config file** from the template, then edit it:
 
-```yaml
-github_user: your-github-name     # so `go my-project` means your-github-name/my-project
-env: [GH_TOKEN, HF_TOKEN]          # passed from your shell to the runtime
-bash_history:
-  - uv sync
-  - nvidia-smi
+```bash
+take-me-cloud init        # writes ~/.config/take_me_cloud_config.yaml
 ```
+
+Set at least `github_user`, so `go my-project` means `your-github-name/my-project`. The template explains every key.
 
 **3. Start a runtime with your project on it:**
 
@@ -48,9 +45,20 @@ The first time, the Colab CLI prints a Google sign-in link and asks for the code
 **4. Work on it, then stop it** so it no longer uses your compute units:
 
 ```bash
-take-me-cloud colab ssh my-project                # a shell on the runtime
-take-me-cloud colab ssh my-project -- nvidia-smi  # or a single command
+ssh colab-my-project       # a shell on the runtime, with the ~/.ssh/config entry from the Colab guide
 take-me-cloud colab stop my-project
+```
+
+**Prefer VS Code?** Add `--vscode` and the project opens in a new VS Code window, connected to the runtime over Remote-SSH:
+
+```bash
+take-me-cloud colab go my-project --gpu T4 --vscode
+```
+
+**Tab completion** for commands, options and your Colab session names:
+
+```bash
+take-me-cloud completion --install     # then open a new terminal
 ```
 
 ## What you get on every new machine
@@ -73,8 +81,11 @@ Each step happens only if your config asks for it. Nothing is built in.
 | Create and set up | `take-me-cloud colab create NAME` | `take-me-cloud ln create NAME` |
 | Recreate from a repository | `take-me-cloud colab go REPO` | `take-me-cloud ln go REPO` |
 | Run the setup again | `take-me-cloud colab setup NAME` | `take-me-cloud ln setup NAME` |
-| Get a shell | `take-me-cloud colab ssh NAME` | `ssh NAME` |
+| Get a shell | `ssh colab-NAME` (your [`~/.ssh/config`](https://github.com/svaichu/take_me_cloud/blob/main/docs/colab.md#ssh-access)) | `ssh NAME` |
 | Stop | `take-me-cloud colab stop NAME` | `take-me-cloud ln stop NAME` |
+| Open in VS Code | `take-me-cloud colab go REPO --vscode` | `take-me-cloud ln go REPO --vscode` |
+
+And for take-me-cloud itself: `take-me-cloud init` creates your config file, and `take-me-cloud completion --install` sets up Tab completion.
 
 Add `--help` to any command to see its options.
 

@@ -6,6 +6,15 @@ Everything take-me-cloud does to a new machine comes from one file:
 ~/.config/take_me_cloud_config.yaml
 ```
 
+## Getting started
+
+```bash
+take-me-cloud init            # writes a commented template
+take-me-cloud init --force    # replaces an existing file with the template
+```
+
+The template switches on a few common things (`GH_TOKEN` and `HF_TOKEN`, uv, the Python extension) and leaves the rest commented out, with a note on each key. `init` never overwrites your file unless you pass `--force`. Until a config file exists, `create`, `go` and `setup` remind you to run `init`.
+
 ## The rules
 
 - **Only what you write is used.** There are no built-in defaults. A key you leave out, or set to nothing (`[]` or an empty value), means "do nothing": no tokens, no history, no setup commands, no extensions.

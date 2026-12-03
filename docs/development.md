@@ -7,6 +7,8 @@ uv sync                  # or: pip install -e .
 uv run take-me-cloud --help
 ```
 
+Tab completion uses [argcomplete](https://pypi.org/project/argcomplete/). A dynamic completion, such as Colab session names, is a `completer` on the argument in `cli.py`.
+
 ## Tests
 
 ```bash
@@ -32,7 +34,8 @@ What the tests must cover is in [spec/TESTING.md](../spec/TESTING.md).
 | `take_me_cloud/bootstrap.py` | The setup script shared by both providers. |
 | `take_me_cloud/colab.py` | Colab runtimes, through the `colab` command. |
 | `take_me_cloud/lightning.py` | Lightning AI studios, through lightning-sdk. |
-| `take_me_cloud/sshconfig.py` | Lightning hosts in `~/.ssh/config`. |
+| `take_me_cloud/sshconfig.py` | take-me-cloud's hosts in `~/.ssh/config` (Lightning studios, Colab sessions). |
+| `take_me_cloud/vscode.py` | Opening a remote folder in the local VS Code. |
 | `take_me_cloud/ui.py` | Tables and prompts. |
 | `tests/` | Unit tests, and the opt-in live Lightning tests. |
 | `docs/` | User guides. |

@@ -54,6 +54,14 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 5. SSH access to Colab is the user's own `~/.ssh/config` (a `Host colab` entry with `ProxyCommand colab ssh --proxy-mode`, for the one active session); take-me-cloud has no `ssh` command for Colab and never edits `~/.ssh/config` for it. `go --vscode` connects to the host `colab`, and before creating anything checks with `ssh -G colab` that its ProxyCommand runs `--proxy-mode`, else an error that points to the entry in docs/colab.md.
 
+6. `patch-ipykernel`: make a uv project's own `ipykernel` start on Colab. Colab's `/etc/ipython/ipython_config.py` sets `IPKernelApp.kernel_class = 'google.colab._kernel.Kernel'` and loads the `google.colab` extension for every IPython process, which the project's `.venv` cannot import. Not part of `create`, `go` or `setup`; the user runs it by hand, **on the Colab machine**, from the repository root. It needs no session and no config file, takes no options, and does not import `lightning_sdk` or call the `colab` command.
+   1. The project is the current directory. Its Python is `./.venv/bin/python`, its kernel name the directory's basename and its display name `Python (NAME)`. Without `./.venv/bin/python` it is an error that says to run it from the repository root after `uv sync`.
+   2. Without Colab's IPython config (no `/etc/ipython/ipython_config.py` that mentions `google.colab`) there is nothing to patch: say so and exit 0. This check comes first.
+   3. The venv must import `ipykernel`, else an error that points to `uv add --dev ipykernel`. take-me-cloud never installs it.
+   4. Register the kernel with the venv's own `ipykernel.kernelspec.install(user=True, ...)`, then add `--IPKernelApp.kernel_class=ipykernel.ipkernel.IPythonKernel` and `--InteractiveShellApp.extensions=[]` to the `argv` of its `kernel.json` (a JSON edit). Both are needed: the first alone fails on importing `google`. Running it again replaces the kernel and never repeats a flag.
+   5. Each project root has its own kernel name, so several projects can share a runtime. The venv's own `python3` kernelspec is left alone.
+   6. Print the kernel name and say to reload the VS Code window and pick it.
+
 ## Lightning AI
 
 1. Authentication is lightning_sdk's own (`LIGHTNING_API_KEY` and `LIGHTNING_USER_ID`, or `lightning login`). No custom login code.

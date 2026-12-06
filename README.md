@@ -85,6 +85,8 @@ Each step happens only if your config asks for it. Nothing is built in.
 | Stop | `take-me-cloud colab stop NAME` | `take-me-cloud ln stop NAME` |
 | Open in VS Code | `take-me-cloud colab go REPO --vscode` | `take-me-cloud ln go REPO --vscode` |
 
+On a runtime, from a uv project's root, `take-me-cloud colab patch-ipykernel` makes the project's own Jupyter kernel start on Colab ([why](https://github.com/svaichu/take_me_cloud/blob/main/docs/colab.md#uv-projects-and-the-jupyter-kernel)).
+
 And for take-me-cloud itself: `take-me-cloud init` creates your config file, and `take-me-cloud completion --install` sets up Tab completion.
 
 Add `--help` to any command to see its options.

@@ -15,6 +15,7 @@ Unit tests mock the `colab` command and lightning_sdk, so they need no account a
 5. `--vscode`: opening the repository folder through `colab`, and the local VS Code and `ssh -G` checks happening before any runtime is created.
 6. Lightning create/replace/delete flows, studio listing, and that a missing machine fails before any change.
 7. `~/.ssh/config` editing: other hosts and comments are kept, stale Lightning hosts are removed, duplicates are refused before writing.
+8. `colab patch-ipykernel`, run against a fake venv whose Python runs a stub `ipykernel` and a temporary `JUPYTER_DATA_DIR` and Colab config: the kernel's `argv` gets both flags, a second run leaves one copy of each, two projects get two kernels, a missing `.venv`, a venv without `ipykernel`, and no Colab config (exit 0, nothing written). The command line is parsed without a config file or a Colab session, and `lightning_sdk` is not imported.
 
 Live Lightning tests run only with `TMC_LIVE_TESTS=1` and Lightning credentials in the environment. They are read-only and use a temporary `~/.ssh/config`:
 

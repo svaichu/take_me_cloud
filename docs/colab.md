@@ -108,6 +108,34 @@ take-me-cloud colab setup box --clone my-project
 
 Use this after you change your config, or to clone another repository onto a running session. Running the setup twice is safe: history isn't duplicated, an existing clone is kept, and installed extensions are not downloaded again.
 
+## uv projects and the Jupyter kernel
+
+If your project uses uv, its `.venv` has its own `ipykernel`. On Colab that kernel does not start, and VS Code shows:
+
+```text
+Failed to start the Kernel.
+[IPKernelApp] CRITICAL | Bad config encountered during initialization: The 'kernel_class' trait of
+<ipykernel.kernelapp.IPKernelApp object> instance must be a type, but 'google.colab._kernel.Kernel' could not be imported.
+```
+
+Colab's IPython settings apply to every kernel on the runtime and point at Colab's own kernel class, which your venv can't import. `patch-ipykernel` registers the venv's kernel with two overrides that undo this. Run it **on the runtime**, from the repository root, after `uv sync`:
+
+```bash
+ssh colab-my-project
+cd ~/my-project
+uv add --dev ipykernel     # once, if the project does not have it yet
+uv sync
+take-me-cloud colab patch-ipykernel
+```
+
+Then reload the VS Code window and pick **Python (my-project)** from the kernel list.
+
+- The kernel is named after the folder, so every project on the runtime gets its own: `my-project`, `other-project`, and so on. Running the command again replaces that project's kernel.
+- It takes no options and needs no session or config file. It uses `./.venv`, so it must be run from the repository root.
+- take-me-cloud has to be installed on the runtime. To have it on every new one, add `uv tool install take_me_cloud` to `setup_commands` in your [config](configuration.md).
+- The kernel does not have Colab's own extras, such as `drive.mount`. Mount Drive from your own machine with `colab drivemount -s NAME` instead.
+- On a machine that is not Colab, it says there is nothing to patch and does nothing.
+
 ## List and stop
 
 ```bash
@@ -140,3 +168,5 @@ colab --help                                             # everything else
 | `The Colab CLI is not installed.` | Reinstall take-me-cloud, or run `uv tool install google-colab-cli`. |
 | `--vscode needs VS Code's Remote - SSH extension.` | Run `code --install-extension ms-vscode-remote.remote-ssh`, then try again. |
 | `--vscode connects to the SSH host colab, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab` entry from [SSH access](#ssh-access). |
+| ``no .venv in /path. Run it from the repository root, after `uv sync`.`` | `patch-ipykernel` looks for `./.venv`. `cd` to the repository root and run `uv sync`. |
+| `the venv has no ipykernel.` | Run `uv add --dev ipykernel` and `uv sync`, then `patch-ipykernel` again. |

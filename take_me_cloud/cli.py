@@ -143,6 +143,13 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 	session_name(setup)
 	_add_setup_options(setup, creating=False)
 
+	commands.add_parser(
+		"patch-ipykernel",
+		help="on the runtime, from a repository root: make the uv project's ipykernel start on Colab",
+		description="Run on the Colab machine, from the repository root after `uv sync`. Registers ./.venv's "
+		"ipykernel as a Jupyter kernel named after the folder, with the overrides that let it start on Colab.",
+	)
+
 	stop = commands.add_parser("stop", help="stop a session and release its runtime")
 	target = stop.add_mutually_exclusive_group(required=True)
 	target.add_argument("name", metavar="NAME", nargs="?").completer = _colab_sessions
@@ -324,9 +331,15 @@ def _run_lightning(args: argparse.Namespace) -> int:
 
 
 def _run_colab(args: argparse.Namespace) -> int:
+	command = args.command
+	if command == "patch-ipykernel":
+		from take_me_cloud import kernel
+
+		kernel.patch_ipykernel()
+		return 0
+
 	from take_me_cloud import colab
 
-	command = args.command
 	if command in ("list", "ls"):
 		colab.list_sessions()
 		return 0

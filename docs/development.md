@@ -35,6 +35,7 @@ What the tests must cover is in [spec/TESTING.md](../spec/TESTING.md).
 | `take_me_cloud/colab.py` | Colab runtimes, through the `colab` command. |
 | `take_me_cloud/lightning.py` | Lightning AI studios, through lightning-sdk. |
 | `take_me_cloud/sshconfig.py` | take-me-cloud's hosts in `~/.ssh/config` (Lightning studios, Colab sessions). |
+| `take_me_cloud/kernel.py` | `colab patch-ipykernel`: registers a uv project's ipykernel so it starts on Colab. Runs on the runtime. |
 | `take_me_cloud/vscode.py` | Opening a remote folder in the local VS Code. |
 | `take_me_cloud/ui.py` | Tables and prompts. |
 | `tests/` | Unit tests, and the opt-in live Lightning tests. |

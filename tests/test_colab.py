@@ -17,6 +17,8 @@ class ColabTests(unittest.TestCase):
 		mock.patch.object(colab, "SESSIONS_FILE", self.sessions).start()
 		self.run = mock.patch.object(colab, "run_colab", return_value=0).start()
 		mock.patch("take_me_cloud.bootstrap.local_vscode_commit", return_value=None).start()
+		mock.patch.object(colab, "ssh_host", return_value="colab").start()
+		self.ssh = mock.patch.object(colab.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)).start()
 		self.addCleanup(mock.patch.stopall)
 		self.config = Config(env=(), setup_commands=("echo hi",))
 
@@ -25,21 +27,22 @@ class ColabTests(unittest.TestCase):
 
 	def test_create_allocates_then_sets_up_over_ssh(self):
 		colab.create(self.config, "box", gpu="t4", high_mem=True)
-		self.assertEqual(self.calls(), [["new", "-s", "box", "--gpu", "T4", "--high-mem"], ["ssh", "-s", "box", "--", "bash", "-s"]])
-		script = self.run.call_args_list[1].kwargs["input"]
+		self.assertEqual(self.calls(), [["new", "-s", "box", "--gpu", "T4", "--high-mem"]])
+		self.assertEqual(self.ssh.call_args.args[0], ["ssh", "colab", "bash", "-s"])
+		script = self.ssh.call_args.kwargs["input"]
 		self.assertIn("echo hi", script)
 		self.assertTrue(script.endswith("main </dev/null\n"))
 
 	def test_clone_goes_into_home(self):
 		colab.setup(self.config, "box", repo="me/proj")
-		script = self.run.call_args.kwargs["input"]
+		script = self.ssh.call_args.kwargs["input"]
 		self.assertIn('"$HOME/proj"', script)
 		self.assertNotIn("/content", script)
 
 	def test_colab_gets_its_vscode_extensions(self):
 		config = Config(vscode_extensions=("ms-python.python",), colab=ColabConfig(vscode_extensions=("ms-toolsai.jupyter",)))
 		colab.setup(config, "box", repo="me/proj")
-		script = self.run.call_args.kwargs["input"]
+		script = self.ssh.call_args.kwargs["input"]
 		self.assertIn("ms-toolsai.jupyter", script)
 		self.assertNotIn("ms-python.python", script)
 		self.assertIn("--install-extension", script)
@@ -99,15 +102,14 @@ class ColabVscodeTests(unittest.TestCase):
 		self.open_folder = mock.patch("take_me_cloud.vscode.open_remote_folder").start()
 		mock.patch.object(colab, "remote_home", return_value="/root").start()
 		self.ssh_g = mock.patch.object(
-			colab.subprocess, "run", return_value=ssh_g("sh -c 'colab ssh --proxy-mode -s \"${1#colab-}\"' _ colab-proj")
+			colab.subprocess, "run", return_value=ssh_g("colab ssh --proxy-mode")
 		).start()
 		self.addCleanup(mock.patch.stopall)
 
 	def test_go_with_vscode_opens_the_repository_through_the_users_host(self):
 		colab.create(Config(github_user="me"), "proj", replace=True, repo="proj", vscode=True)
-		self.ssh_g.assert_called_once()
-		self.assertEqual(self.ssh_g.call_args.args[0], ["ssh", "-G", "colab-proj"])
-		self.open_folder.assert_called_once_with("/usr/bin/code", "colab-proj", "/root/proj")
+		self.assertEqual(self.ssh_g.call_args_list[0].args[0], ["ssh", "-G", "colab"])
+		self.open_folder.assert_called_once_with("/usr/bin/code", "colab", "/root/proj")
 
 	def test_vscode_is_checked_before_the_runtime_is_created(self):
 		self.local_code.side_effect = RuntimeError("no code")
@@ -119,7 +121,7 @@ class ColabVscodeTests(unittest.TestCase):
 		for result in (ssh_g(None), ssh_g("nc %h %p"), ssh_g("x --proxy-mode", code=255)):
 			with self.subTest(result=result.stdout):
 				self.ssh_g.return_value = result
-				with self.assertRaisesRegex(RuntimeError, "Host colab-\\*"):
+				with self.assertRaisesRegex(RuntimeError, "Host colab"):
 					colab.create(Config(), "box", vscode=True)
 		self.run.assert_not_called()
 

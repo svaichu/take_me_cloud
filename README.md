@@ -45,7 +45,7 @@ The first time, the Colab CLI prints a Google sign-in link and asks for the code
 **4. Work on it, then stop it** so it no longer uses your compute units:
 
 ```bash
-ssh colab-my-project       # a shell on the runtime, with the ~/.ssh/config entry from the Colab guide
+ssh colab                  # a shell on the runtime, with the ~/.ssh/config entry from the Colab guide
 take-me-cloud colab stop my-project
 ```
 
@@ -81,9 +81,11 @@ Each step happens only if your config asks for it. Nothing is built in.
 | Create and set up | `take-me-cloud colab create NAME` | `take-me-cloud ln create NAME` |
 | Recreate from a repository | `take-me-cloud colab go REPO` | `take-me-cloud ln go REPO` |
 | Run the setup again | `take-me-cloud colab setup NAME` | `take-me-cloud ln setup NAME` |
-| Get a shell | `ssh colab-NAME` (your [`~/.ssh/config`](https://github.com/svaichu/take_me_cloud/blob/main/docs/colab.md#ssh-access)) | `ssh NAME` |
+| Get a shell | `ssh colab` (your [`~/.ssh/config`](https://github.com/svaichu/take_me_cloud/blob/main/docs/colab.md#ssh-access)) | `ssh NAME` |
 | Stop | `take-me-cloud colab stop NAME` | `take-me-cloud ln stop NAME` |
 | Open in VS Code | `take-me-cloud colab go REPO --vscode` | `take-me-cloud ln go REPO --vscode` |
+
+On a runtime, from a uv project's root, `take-me-cloud colab patch-ipykernel` makes the project's own Jupyter kernel start on Colab ([why](https://github.com/svaichu/take_me_cloud/blob/main/docs/colab.md#uv-projects-and-the-jupyter-kernel)).
 
 And for take-me-cloud itself: `take-me-cloud init` creates your config file, and `take-me-cloud completion --install` sets up Tab completion.
 

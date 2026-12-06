@@ -56,10 +56,10 @@ The repository is cloned into the runtime's home folder, `~/my-project`.
 take-me-cloud colab go my-project --gpu T4 --vscode
 ```
 
-After the usual `go`, this opens `~/my-project` on the runtime in a new VS Code window, connected over Remote-SSH to the host `colab-my-project`:
+After the usual `go`, this opens `~/my-project` on the runtime in a new VS Code window, connected over Remote-SSH to the host `colab`:
 
 ```
-code --new-window --folder-uri vscode-remote://ssh-remote+colab-my-project/root/my-project
+code --new-window --folder-uri vscode-remote://ssh-remote+colab/root/my-project
 ```
 
 Your `vscode_extensions` are already installed on the runtime by the [setup](setup.md#vs-code), and `vscode_settings` is in the repository.
@@ -68,24 +68,13 @@ What you need on your computer, all checked before the runtime is created, so a 
 
 - VS Code's `code` command on PATH.
 - The **Remote - SSH** extension (`code --install-extension ms-vscode-remote.remote-ssh`).
-- The `Host colab-*` entry from [SSH access](#ssh-access), so `colab-NAME` reaches session NAME. take-me-cloud checks it with `ssh -G` and never edits `~/.ssh/config` for Colab.
+- The `Host colab` entry from [SSH access](#ssh-access), which reaches your one active session. take-me-cloud checks it with `ssh -G` and never edits `~/.ssh/config` for Colab.
 
 ## SSH access
 
-The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode`). Add these two entries to `~/.ssh/config` once, and every runtime is reachable with plain `ssh`, `scp`, `rsync` and VS Code:
+The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode`). Add this entry to `~/.ssh/config` once, and your active runtime is reachable with plain `ssh`, `scp`, `rsync` and VS Code:
 
 ```
-# Session NAME as host colab-NAME, e.g. `ssh colab-my-project`.
-Host colab-*
-    ProxyCommand sh -c 'colab ssh --proxy-mode -s "${1#colab-}"' _ %n
-    User root
-    IdentityFile ~/.ssh/id_ed25519
-    IdentitiesOnly yes
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-    LogLevel ERROR
-    ServerAliveInterval 30
-
 # Your only active session, as `ssh colab`.
 Host colab
     ProxyCommand colab ssh --proxy-mode
@@ -101,9 +90,8 @@ Host colab
 Then:
 
 ```bash
-ssh colab-my-project                        # a shell on session my-project
-ssh colab-my-project nvidia-smi             # one command
-ssh colab                                   # your only active session
+ssh colab                                   # a shell on your only active session
+ssh colab nvidia-smi                        # one command
 ```
 
 Your cloned repository is in the home folder, so start with `cd ~/my-project`. The tokens from `env` are exported from the runtime's `~/.bashrc`, so every shell has them.
@@ -119,6 +107,34 @@ take-me-cloud colab setup box --clone my-project
 ```
 
 Use this after you change your config, or to clone another repository onto a running session. Running the setup twice is safe: history isn't duplicated, an existing clone is kept, and installed extensions are not downloaded again.
+
+## uv projects and the Jupyter kernel
+
+If your project uses uv, its `.venv` has its own `ipykernel`. On Colab that kernel does not start, and VS Code shows:
+
+```text
+Failed to start the Kernel.
+[IPKernelApp] CRITICAL | Bad config encountered during initialization: The 'kernel_class' trait of
+<ipykernel.kernelapp.IPKernelApp object> instance must be a type, but 'google.colab._kernel.Kernel' could not be imported.
+```
+
+Colab's IPython settings apply to every kernel on the runtime and point at Colab's own kernel class, which your venv can't import. `patch-ipykernel` registers the venv's kernel with two overrides that undo this. Run it **on the runtime**, from the repository root, after `uv sync`:
+
+```bash
+ssh colab-my-project
+cd ~/my-project
+uv add --dev ipykernel     # once, if the project does not have it yet
+uv sync
+take-me-cloud colab patch-ipykernel
+```
+
+Then reload the VS Code window and pick **Python (my-project)** from the kernel list.
+
+- The kernel is named after the folder, so every project on the runtime gets its own: `my-project`, `other-project`, and so on. Running the command again replaces that project's kernel.
+- It takes no options and needs no session or config file. It uses `./.venv`, so it must be run from the repository root.
+- take-me-cloud has to be installed on the runtime. To have it on every new one, add `uv tool install take_me_cloud` to `setup_commands` in your [config](configuration.md).
+- The kernel does not have Colab's own extras, such as `drive.mount`. Mount Drive from your own machine with `colab drivemount -s NAME` instead.
+- On a machine that is not Colab, it says there is nothing to patch and does nothing.
 
 ## List and stop
 
@@ -151,4 +167,6 @@ colab --help                                             # everything else
 | `Setup on Colab session 'box' failed (colab exited with 1).` | A setup step failed. The output above the message shows which one. Fix it, then run `take-me-cloud colab setup box`. |
 | `The Colab CLI is not installed.` | Reinstall take-me-cloud, or run `uv tool install google-colab-cli`. |
 | `--vscode needs VS Code's Remote - SSH extension.` | Run `code --install-extension ms-vscode-remote.remote-ssh`, then try again. |
-| `--vscode connects to the SSH host colab-box, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab-*` entry from [SSH access](#ssh-access). |
+| `--vscode connects to the SSH host colab, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab` entry from [SSH access](#ssh-access). |
+| ``no .venv in /path. Run it from the repository root, after `uv sync`.`` | `patch-ipykernel` looks for `./.venv`. `cd` to the repository root and run `uv sync`. |
+| `the venv has no ipykernel.` | Run `uv add --dev ipykernel` and `uv sync`, then `patch-ipykernel` again. |

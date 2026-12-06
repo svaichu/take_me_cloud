@@ -133,7 +133,7 @@ def _colab_parser(providers: argparse._SubParsersAction) -> None:
 	go.add_argument(
 		"--vscode",
 		action="store_true",
-		help="open the repository in VS Code over Remote-SSH, through your ~/.ssh/config host colab-NAME",
+		help="open the repository in VS Code over Remote-SSH, through your ~/.ssh/config host colab",
 	)
 
 	def session_name(parser: argparse.ArgumentParser, **kwargs) -> None:

@@ -12,7 +12,7 @@ Unit tests mock the `colab` command and lightning_sdk, so they need no account a
 2. The setup script, run for real in bash against a temporary HOME: history without duplicates, quoted tokens, clone and `.vscode/settings.json`, VS Code extensions installed once with a fake VS Code server download, a failed download only warns, re-running is safe.
 3. Colab create/replace/setup command lines, accelerators from flags and config, clone into `$HOME`, per-cloud extensions.
 4. CLI dispatch, `github_user` for a bare repository name, and that `--help` and `colab` never import lightning_sdk. `init` writes a template that loads and keeps an existing file. `completion` prints and installs the script, and answers real completion requests (commands, Colab session names, GPUs).
-5. `--vscode`: opening the repository folder through `colab-NAME`, and the local VS Code and `ssh -G` checks happening before any runtime is created.
+5. `--vscode`: opening the repository folder through `colab`, and the local VS Code and `ssh -G` checks happening before any runtime is created.
 6. Lightning create/replace/delete flows, studio listing, and that a missing machine fails before any change.
 7. `~/.ssh/config` editing: other hosts and comments are kept, stale Lightning hosts are removed, duplicates are refused before writing.
 

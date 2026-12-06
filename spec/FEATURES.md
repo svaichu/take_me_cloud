@@ -48,11 +48,11 @@ Both groups offer the same lifecycle where the platform allows it: list, create,
 
 2. `list` / `ls`: `colab sessions`.
 
-3. `create NAME [--gpu T4|L4|G4|H100|A100 | --tpu V5E1|V6E1] [--high-mem] [--clone REPO] [--replace] [--no-setup]`: accelerator from the flags, else `colab.gpu`/`colab.tpu`/`colab.high_mem`, else a CPU runtime. An existing local session with that name is an error unless `--replace`, which stops it first. Allocate with `colab new`, then run the setup over `colab ssh -s NAME -- bash -s`.
+3. `create NAME [--gpu T4|L4|G4|H100|A100 | --tpu V5E1|V6E1] [--high-mem] [--clone REPO] [--replace] [--no-setup]`: accelerator from the flags, else `colab.gpu`/`colab.tpu`/`colab.high_mem`, else a CPU runtime. An existing local session with that name is an error unless `--replace`, which stops it first. Allocate with `colab new`, then run the setup over `ssh colab bash -s` (the user's `Host colab`; never `colab ssh -s NAME`).
 
 4. `go REPO [--gpu|--tpu] [--high-mem] [--vscode]`, `setup NAME [--clone REPO]`, `stop NAME | --all`.
 
-5. SSH access to Colab is the user's own `~/.ssh/config` (a `Host colab-*` entry with `ProxyCommand colab ssh --proxy-mode -s NAME`, and `Host colab`); take-me-cloud has no `ssh` command for Colab and never edits `~/.ssh/config` for it. `go --vscode` connects to the host `colab-NAME`, and before creating anything checks with `ssh -G colab-NAME` that its ProxyCommand runs `--proxy-mode`, else an error that points to the entry in docs/colab.md.
+5. SSH access to Colab is the user's own `~/.ssh/config` (a `Host colab` entry with `ProxyCommand colab ssh --proxy-mode`, for the one active session); take-me-cloud has no `ssh` command for Colab and never edits `~/.ssh/config` for it. `go --vscode` connects to the host `colab`, and before creating anything checks with `ssh -G colab` that its ProxyCommand runs `--proxy-mode`, else an error that points to the entry in docs/colab.md.
 
 ## Lightning AI
 

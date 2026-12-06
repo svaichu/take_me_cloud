@@ -56,10 +56,10 @@ The repository is cloned into the runtime's home folder, `~/my-project`.
 take-me-cloud colab go my-project --gpu T4 --vscode
 ```
 
-After the usual `go`, this opens `~/my-project` on the runtime in a new VS Code window, connected over Remote-SSH to the host `colab-my-project`:
+After the usual `go`, this opens `~/my-project` on the runtime in a new VS Code window, connected over Remote-SSH to the host `colab`:
 
 ```
-code --new-window --folder-uri vscode-remote://ssh-remote+colab-my-project/root/my-project
+code --new-window --folder-uri vscode-remote://ssh-remote+colab/root/my-project
 ```
 
 Your `vscode_extensions` are already installed on the runtime by the [setup](setup.md#vs-code), and `vscode_settings` is in the repository.
@@ -68,24 +68,13 @@ What you need on your computer, all checked before the runtime is created, so a 
 
 - VS Code's `code` command on PATH.
 - The **Remote - SSH** extension (`code --install-extension ms-vscode-remote.remote-ssh`).
-- The `Host colab-*` entry from [SSH access](#ssh-access), so `colab-NAME` reaches session NAME. take-me-cloud checks it with `ssh -G` and never edits `~/.ssh/config` for Colab.
+- The `Host colab` entry from [SSH access](#ssh-access), which reaches your one active session. take-me-cloud checks it with `ssh -G` and never edits `~/.ssh/config` for Colab.
 
 ## SSH access
 
-The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode`). Add these two entries to `~/.ssh/config` once, and every runtime is reachable with plain `ssh`, `scp`, `rsync` and VS Code:
+The Colab CLI can act as an OpenSSH `ProxyCommand` (`colab ssh --proxy-mode`). Add this entry to `~/.ssh/config` once, and your active runtime is reachable with plain `ssh`, `scp`, `rsync` and VS Code:
 
 ```
-# Session NAME as host colab-NAME, e.g. `ssh colab-my-project`.
-Host colab-*
-    ProxyCommand sh -c 'colab ssh --proxy-mode -s "${1#colab-}"' _ %n
-    User root
-    IdentityFile ~/.ssh/id_ed25519
-    IdentitiesOnly yes
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-    LogLevel ERROR
-    ServerAliveInterval 30
-
 # Your only active session, as `ssh colab`.
 Host colab
     ProxyCommand colab ssh --proxy-mode
@@ -101,9 +90,8 @@ Host colab
 Then:
 
 ```bash
-ssh colab-my-project                        # a shell on session my-project
-ssh colab-my-project nvidia-smi             # one command
-ssh colab                                   # your only active session
+ssh colab                                   # a shell on your only active session
+ssh colab nvidia-smi                        # one command
 ```
 
 Your cloned repository is in the home folder, so start with `cd ~/my-project`. The tokens from `env` are exported from the runtime's `~/.bashrc`, so every shell has them.
@@ -151,4 +139,4 @@ colab --help                                             # everything else
 | `Setup on Colab session 'box' failed (colab exited with 1).` | A setup step failed. The output above the message shows which one. Fix it, then run `take-me-cloud colab setup box`. |
 | `The Colab CLI is not installed.` | Reinstall take-me-cloud, or run `uv tool install google-colab-cli`. |
 | `--vscode needs VS Code's Remote - SSH extension.` | Run `code --install-extension ms-vscode-remote.remote-ssh`, then try again. |
-| `--vscode connects to the SSH host colab-box, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab-*` entry from [SSH access](#ssh-access). |
+| `--vscode connects to the SSH host colab, but ~/.ssh/config doesn't send it through the Colab CLI.` | Add the `Host colab` entry from [SSH access](#ssh-access). |
